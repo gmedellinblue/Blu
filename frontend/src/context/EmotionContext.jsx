@@ -5,26 +5,36 @@ import { api } from "@/lib/api";
 const EmotionCtx = createContext(null);
 
 const buildPalette = (primary, secondary, label) => {
-  // Auto-derive glow from primary (rgba with low alpha)
-  const hex = primary.replace("#", "");
+  const hex = (primary || "#00F0FF").replace("#", "");
   const r = parseInt(hex.slice(0, 2), 16) || 0;
   const g = parseInt(hex.slice(2, 4), 16) || 0;
   const b = parseInt(hex.slice(4, 6), 16) || 0;
   return {
-    primary,
-    secondary,
+    primary: primary || "#00F0FF",
+    secondary: secondary || "#0080FF",
     glow: `rgba(${r}, ${g}, ${b}, 0.20)`,
     label,
   };
 };
 
-const mergePalettes = (serverPalettes) => {
+const mergePalettes = (serverPalettes, serverLabels = {}) => {
   const merged = {};
+  // Default emotions first
   for (const [emo, def] of Object.entries(DEFAULT_EMOTIONS)) {
     const p = serverPalettes?.[emo];
-    merged[emo] = p
-      ? buildPalette(p.primary || def.primary, p.secondary || def.secondary, def.label)
-      : { ...def };
+    merged[emo] = buildPalette(
+      p?.primary || def.primary,
+      p?.secondary || def.secondary,
+      serverLabels[emo] || def.label,
+    );
+  }
+  // Custom emotions (any palette key not in defaults)
+  if (serverPalettes) {
+    for (const [emo, p] of Object.entries(serverPalettes)) {
+      if (!DEFAULT_EMOTIONS[emo]) {
+        merged[emo] = buildPalette(p.primary, p.secondary, serverLabels[emo] || emo);
+      }
+    }
   }
   return merged;
 };
@@ -49,14 +59,12 @@ export function EmotionProvider({ children }) {
   const refreshFromServer = useCallback(async () => {
     try {
       const { data } = await api.get("/settings/emotions");
-      const merged = mergePalettes(data.palettes);
+      const merged = mergePalettes(data.palettes, data.labels);
       setEmotionsMap(merged);
-      // Reapply current emotion with new palette
       const cur = localStorage.getItem("blue_emotion") || "neutral";
-      apply(cur, merged);
+      apply(merged[cur] ? cur : "neutral", merged);
       return data;
     } catch (e) {
-      // not authed yet — leave defaults
       return null;
     }
   }, [apply]);

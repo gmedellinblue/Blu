@@ -92,6 +92,12 @@ class EmotionSettingsUpdate(BaseModel):
     keywords: Optional[dict] = None      # {emotion_id: [str]}
     sensitivity: Optional[int] = None    # 1..5
 
+class CustomEmotionCreate(BaseModel):
+    label: str                            # display name
+    primary: str                          # hex color
+    secondary: str                        # hex color
+    keywords: List[str] = []
+
 # === Helpers ===
 def hash_password(p: str) -> str:
     return bcrypt.hashpw(p.encode(), bcrypt.gensalt()).decode()
@@ -150,35 +156,68 @@ DEFAULT_PALETTES = {
 
 
 async def get_user_emotion_settings(user_id: str) -> dict:
-    """Return effective settings (defaults merged with user overrides)."""
+    """Return effective settings (defaults merged with user overrides + custom emotions)."""
     doc = await db.emotion_settings.find_one({"user_id": user_id}, {"_id": 0}) or {}
+
     palettes = {**DEFAULT_PALETTES}
+    labels = {emo: emo.capitalize() for emo in DEFAULT_PALETTES}  # default labels
     for emo, p in (doc.get("palettes") or {}).items():
         if emo in palettes and isinstance(p, dict):
             palettes[emo] = {
                 "primary": p.get("primary", palettes[emo]["primary"]),
                 "secondary": p.get("secondary", palettes[emo]["secondary"]),
             }
+
     keywords = {emo: list(DEFAULT_EMOTION_KEYWORDS.get(emo, [])) for emo in DEFAULT_EMOTION_KEYWORDS}
     for emo, kws in (doc.get("keywords") or {}).items():
         if emo in keywords and isinstance(kws, list):
             keywords[emo] = [str(k).lower().strip() for k in kws if str(k).strip()]
+
+    # Merge custom emotions
+    custom_emotions = doc.get("custom_emotions") or []
+    custom_ids = []
+    for ce in custom_emotions:
+        if not isinstance(ce, dict):
+            continue
+        eid = str(ce.get("id", "")).strip()
+        if not eid or eid in palettes:
+            continue
+        palettes[eid] = {
+            "primary": ce.get("primary", "#00F0FF"),
+            "secondary": ce.get("secondary", "#0080FF"),
+        }
+        labels[eid] = ce.get("label") or eid.capitalize()
+        kws = ce.get("keywords") or []
+        keywords[eid] = [str(k).lower().strip() for k in kws if str(k).strip()][:30]
+        custom_ids.append(eid)
+
     sensitivity = int(doc.get("sensitivity", 1))
     if sensitivity < 1:
         sensitivity = 1
     if sensitivity > 5:
         sensitivity = 5
-    return {"palettes": palettes, "keywords": keywords, "sensitivity": sensitivity}
+    return {
+        "palettes": palettes,
+        "keywords": keywords,
+        "labels": labels,
+        "sensitivity": sensitivity,
+        "custom_ids": custom_ids,
+    }
 
 
-def detect_emotion(text: str, keywords: dict | None = None, sensitivity: int = 1) -> str:
+def detect_emotion(text: str, keywords: dict | None = None, sensitivity: int = 1, available: list | None = None) -> str:
     t = text.lower()
     kw_map = keywords or DEFAULT_EMOTION_KEYWORDS
-    scores = {e: 0 for e in EMOTIONS}
+    valid = set(available) if available else set(EMOTIONS) | set(kw_map.keys())
+    scores = {e: 0 for e in valid}
     for emo, kws in kw_map.items():
+        if emo not in valid:
+            continue
         for kw in kws:
             if kw and kw in t:
                 scores[emo] += 1
+    if not scores:
+        return "neutral"
     best = max(scores, key=scores.get)
     return best if scores[best] >= max(1, sensitivity) else "neutral"
 
@@ -285,14 +324,25 @@ async def update_identity(payload: IdentityUpdate, user: dict = Depends(get_curr
     return {"ok": True, "blue_name": payload.blue_name}
 
 # === Routes: Emotion Settings ===
+def _slugify_emotion(label: str) -> str:
+    import unicodedata
+    norm = unicodedata.normalize("NFKD", label).encode("ascii", "ignore").decode("ascii")
+    s = re.sub(r"[^a-z0-9]+", "_", norm.lower().strip()).strip("_")
+    return s[:32] or "custom"
+
+RESERVED_EMOTION_IDS = set(EMOTIONS)
+
+
 @api_router.get("/settings/emotions")
 async def get_emotion_settings(user: dict = Depends(get_current_user)):
-    """Return effective emotion settings for the current user (defaults + user overrides)."""
+    """Return effective emotion settings for the current user (defaults + user overrides + custom)."""
     settings = await get_user_emotion_settings(user["id"])
     return {
         "palettes": settings["palettes"],
         "keywords": settings["keywords"],
+        "labels": settings["labels"],
         "sensitivity": settings["sensitivity"],
+        "custom_ids": settings["custom_ids"],
         "defaults": {
             "palettes": DEFAULT_PALETTES,
             "keywords": DEFAULT_EMOTION_KEYWORDS,
@@ -302,21 +352,50 @@ async def get_emotion_settings(user: dict = Depends(get_current_user)):
 
 @api_router.put("/settings/emotions")
 async def update_emotion_settings(payload: EmotionSettingsUpdate, user: dict = Depends(get_current_user)):
+    # Determine all valid emotion ids (defaults + existing custom) for this user
+    existing = await db.emotion_settings.find_one({"user_id": user["id"]}, {"_id": 0}) or {}
+    custom_ids = [c.get("id") for c in (existing.get("custom_emotions") or []) if isinstance(c, dict) and c.get("id")]
+    valid_ids = set(EMOTIONS) | set(custom_ids)
+
     update: dict = {}
     if payload.palettes is not None:
         cleaned = {}
-        for emo in EMOTIONS:
-            p = payload.palettes.get(emo)
-            if isinstance(p, dict) and p.get("primary") and p.get("secondary"):
+        for emo, p in payload.palettes.items():
+            if emo in valid_ids and isinstance(p, dict) and p.get("primary") and p.get("secondary"):
                 cleaned[emo] = {"primary": str(p["primary"])[:9], "secondary": str(p["secondary"])[:9]}
-        update["palettes"] = cleaned
+        # Apply palette updates to defaults+overrides AND to custom_emotions array
+        custom_palettes = {emo: cleaned[emo] for emo in cleaned if emo in custom_ids}
+        std_palettes = {emo: cleaned[emo] for emo in cleaned if emo in EMOTIONS}
+        update["palettes"] = std_palettes
+        if custom_palettes:
+            new_customs = []
+            for c in (existing.get("custom_emotions") or []):
+                if not isinstance(c, dict): continue
+                cid = c.get("id")
+                if cid in custom_palettes:
+                    c = {**c, **custom_palettes[cid]}
+                new_customs.append(c)
+            update["custom_emotions"] = new_customs
+
     if payload.keywords is not None:
         cleaned_kw = {}
-        for emo in EMOTIONS:
-            kws = payload.keywords.get(emo)
-            if isinstance(kws, list):
+        for emo, kws in payload.keywords.items():
+            if emo in valid_ids and isinstance(kws, list):
                 cleaned_kw[emo] = [str(k).lower().strip() for k in kws if str(k).strip()][:30]
-        update["keywords"] = cleaned_kw
+        std_kws = {emo: cleaned_kw[emo] for emo in cleaned_kw if emo in EMOTIONS}
+        custom_kws = {emo: cleaned_kw[emo] for emo in cleaned_kw if emo in custom_ids}
+        update["keywords"] = std_kws
+        if custom_kws:
+            base = update.get("custom_emotions") or list(existing.get("custom_emotions") or [])
+            new_customs = []
+            for c in base:
+                if not isinstance(c, dict): continue
+                cid = c.get("id")
+                if cid in custom_kws:
+                    c = {**c, "keywords": custom_kws[cid]}
+                new_customs.append(c)
+            update["custom_emotions"] = new_customs
+
     if payload.sensitivity is not None:
         s = int(payload.sensitivity)
         update["sensitivity"] = max(1, min(5, s))
@@ -329,6 +408,49 @@ async def update_emotion_settings(payload: EmotionSettingsUpdate, user: dict = D
     )
     return await get_user_emotion_settings(user["id"])
 
+@api_router.post("/settings/emotions/custom")
+async def create_custom_emotion(payload: CustomEmotionCreate, user: dict = Depends(get_current_user)):
+    label = payload.label.strip()
+    if not label:
+        raise HTTPException(400, "Nombre requerido")
+    slug = _slugify_emotion(label)
+    if slug in RESERVED_EMOTION_IDS:
+        slug = slug + "_custom"
+    existing = await db.emotion_settings.find_one({"user_id": user["id"]}, {"_id": 0}) or {}
+    customs = list(existing.get("custom_emotions") or [])
+    if any(c.get("id") == slug for c in customs):
+        raise HTTPException(400, "Ya existe una emoción con ese nombre")
+    if len(customs) >= 12:
+        raise HTTPException(400, "Máximo 12 emociones personalizadas")
+
+    new_emo = {
+        "id": slug,
+        "label": label[:40],
+        "primary": str(payload.primary)[:9],
+        "secondary": str(payload.secondary)[:9],
+        "keywords": [str(k).lower().strip() for k in (payload.keywords or []) if str(k).strip()][:30],
+        "created_at": now_iso(),
+    }
+    customs.append(new_emo)
+    await db.emotion_settings.update_one(
+        {"user_id": user["id"]},
+        {"$set": {"custom_emotions": customs, "updated_at": now_iso()},
+         "$setOnInsert": {"user_id": user["id"], "created_at": now_iso()}},
+        upsert=True,
+    )
+    settings = await get_user_emotion_settings(user["id"])
+    return {"created": new_emo, **settings}
+
+@api_router.delete("/settings/emotions/custom/{emotion_id}")
+async def delete_custom_emotion(emotion_id: str, user: dict = Depends(get_current_user)):
+    existing = await db.emotion_settings.find_one({"user_id": user["id"]}, {"_id": 0}) or {}
+    customs = [c for c in (existing.get("custom_emotions") or []) if isinstance(c, dict) and c.get("id") != emotion_id]
+    await db.emotion_settings.update_one(
+        {"user_id": user["id"]},
+        {"$set": {"custom_emotions": customs, "updated_at": now_iso()}},
+    )
+    return await get_user_emotion_settings(user["id"])
+
 @api_router.post("/settings/emotions/reset")
 async def reset_emotion_settings(user: dict = Depends(get_current_user)):
     await db.emotion_settings.delete_one({"user_id": user["id"]})
@@ -338,8 +460,9 @@ async def reset_emotion_settings(user: dict = Depends(get_current_user)):
 async def preview_emotion_detection(payload: ChatRequest, user: dict = Depends(get_current_user)):
     """Run emotion detection with current settings on a sample text (no message stored)."""
     settings = await get_user_emotion_settings(user["id"])
-    emotion = detect_emotion(payload.message, settings["keywords"], settings["sensitivity"])
-    return {"emotion": emotion, "palette": settings["palettes"][emotion]}
+    available = list(settings["palettes"].keys())
+    emotion = detect_emotion(payload.message, settings["keywords"], settings["sensitivity"], available)
+    return {"emotion": emotion, "palette": settings["palettes"][emotion], "label": settings["labels"].get(emotion, emotion)}
 
 # === Routes: Conversations ===
 @api_router.get("/conversations")
@@ -414,9 +537,10 @@ async def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
 
     cid = conv["id"]
 
-    # Detect emotion (using user's customized keywords + sensitivity)
+    # Detect emotion (using user's customized keywords + sensitivity + custom emotions)
     settings = await get_user_emotion_settings(user_id)
-    emotion = detect_emotion(payload.message, settings["keywords"], settings["sensitivity"])
+    available = list(settings["palettes"].keys())
+    emotion = detect_emotion(payload.message, settings["keywords"], settings["sensitivity"], available)
 
     # Hostility tracking
     hostility_streak = 0
