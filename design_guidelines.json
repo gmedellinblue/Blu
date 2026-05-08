@@ -1,0 +1,146 @@
+{
+  "project_name": "Blue - Personal AI Assistant",
+  "theme": "dark",
+  "archetype": "Cinematic Emotional Neon",
+  "typography": {
+    "font_families": {
+      "headings": "'Outfit', sans-serif",
+      "body": "'Manrope', sans-serif",
+      "mono": "'JetBrains Mono', monospace"
+    },
+    "scale": {
+      "h1": "text-4xl sm:text-5xl lg:text-6xl tracking-tighter font-light",
+      "h2": "text-2xl sm:text-3xl lg:text-4xl tracking-tight",
+      "h3": "text-xl sm:text-2xl tracking-tight",
+      "body": "text-base leading-relaxed text-gray-300",
+      "small": "text-sm text-gray-400 uppercase tracking-widest"
+    },
+    "rules": [
+      "No Inter or Roboto allowed anywhere.",
+      "Headings should primarily use font-light or font-medium to maintain the cinematic/luxury feel."
+    ]
+  },
+  "colors": {
+    "base": {
+      "background": "#050507",
+      "surface": "#0C0C12",
+      "surface_glass": "rgba(12, 12, 18, 0.6)",
+      "border": "rgba(255, 255, 255, 0.08)",
+      "text_primary": "#FFFFFF",
+      "text_secondary": "#A1A1AA"
+    },
+    "emotions": {
+      "neutral": {
+        "id": "neutral",
+        "primary": "#00F0FF",
+        "secondary": "#0080FF",
+        "glow": "rgba(0, 240, 255, 0.15)",
+        "behavior": "Soft cyan/teal, gentle float, calm ambient presence"
+      },
+      "feliz": {
+        "id": "feliz",
+        "primary": "#FFB800",
+        "secondary": "#FF7B00",
+        "glow": "rgba(255, 123, 0, 0.15)",
+        "behavior": "Warm orange, warm pulses, slight bounce"
+      },
+      "romantica": {
+        "id": "romantica",
+        "primary": "#FF80A6",
+        "secondary": "#FF2A5F",
+        "glow": "rgba(255, 42, 95, 0.15)",
+        "behavior": "Red/pink, soft glow, slow luminous breathing"
+      },
+      "triste": {
+        "id": "triste",
+        "primary": "#4070FF",
+        "secondary": "#0033CC",
+        "glow": "rgba(0, 51, 204, 0.15)",
+        "behavior": "Deep blue, slow movements, dim lighting, heavy feel"
+      },
+      "filosofica": {
+        "id": "filosofica",
+        "primary": "#B026FF",
+        "secondary": "#8A2BE2",
+        "glow": "rgba(138, 43, 226, 0.15)",
+        "behavior": "Purple, soft waves, expanding aura"
+      },
+      "tecnica": {
+        "id": "tecnica",
+        "primary": "#FFFFFF",
+        "secondary": "#00FFFF",
+        "glow": "rgba(0, 255, 255, 0.15)",
+        "behavior": "Cyan/white, precise patterns, clean rigid movements"
+      },
+      "tensa": {
+        "id": "tensa",
+        "primary": "#FF1A1A",
+        "secondary": "#CC0000",
+        "glow": "rgba(204, 0, 0, 0.15)",
+        "behavior": "Dark red, rigid pulses, fast heartbeat rhythm"
+      }
+    }
+  },
+  "layout_and_spacing": {
+    "philosophy": "Immersive, unconstrained by typical SaaS borders. Fluid and infinite feeling.",
+    "chat_area": {
+      "masking": "The chat messages container MUST have a CSS mask: `mask-image: linear-gradient(to bottom, transparent 0%, black 15%, black 100%)` so messages fade into nothingness as they scroll up towards the orb.",
+      "padding": "Generous bottom padding to allow new messages to appear naturally, without crowding the input field."
+    },
+    "sidebar": {
+      "style": "Subtle glassmorphism (`backdrop-blur-xl bg-[#0C0C12]/60`), 1px right border (`border-white/5`), width fixed around 320px.",
+      "behavior": "Collapsible on smaller screens. Should house History, Identity Settings, Memory Panel."
+    },
+    "glassmorphism": "Use high-end optical clarity: `bg-white/5` (or surface color with low opacity), `backdrop-blur-2xl`, and ALWAYS a 1px inner stroke `border-white/10`."
+  },
+  "components": {
+    "orb_presence": {
+      "library": "@react-three/fiber, @react-three/drei, @react-three/postprocessing",
+      "implementation": "Render a Three.js canvas fixed at the top center of the screen (z-index below the header text/buttons but above the chat background). Use `<SphereGeometry>`, `<MeshPhysicalMaterial>` for surface texture, and heavily utilize the `<Bloom>` component from postprocessing. The orb's color, scale, and animation (wobble/distortion) MUST react to the active emotion state."
+    },
+    "chat_message": {
+      "user": "Right-aligned, subtle glassmorphism bubble, neutral border.",
+      "blue": "Left-aligned, transparent background, text glows slightly based on current emotional state. Minimalist structure.",
+      "streaming": "Framer Motion layout animations to push previous messages up smoothly while typing."
+    },
+    "inputs": {
+      "chat_input": "Floating input box at the bottom. Glassmorphic pill shape (`rounded-full`), border transitions to the active emotion color on focus."
+    },
+    "panels": {
+      "memory_panel": "Use Shadcn Table or list components. Show Semantic, Episodic, and Technical memories. Provide a distinct 'Delete' interaction.",
+      "analytics_dashboard": "Use Recharts. Minimalist axes (or hidden). The line/area chart should map the emotional states over time, using the emotion colors."
+    }
+  },
+  "animations": {
+    "engine": "framer-motion for DOM, react-spring/r3f useFrame for WebGL.",
+    "page_transitions": "Fade-in with slight scale-up for an immersive feeling.",
+    "emotion_transitions": "DOM colors MUST transition smoothly when emotion changes (use Framer Motion's `animate` prop on `className` or dynamic `style` objects). Background ambient glow should interpolate."
+  },
+  "testing": {
+    "data_testid_rules": "All interactive and key informational elements MUST include a `data-testid` attribute in kebab-case format."
+  },
+  "media_urls": [
+    {
+      "category": "login_background",
+      "url": "https://images.unsplash.com/photo-1763596396590-81193928cdeb?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1NzB8MHwxfHNlYXJjaHwxfHxnbG93aW5nJTIwbmVvbiUyMG9yYiUyMGRhcmt8ZW58MHx8fHwxNzc4Mjc4NzMwfDA&ixlib=rb-4.1.0&q=85",
+      "description": "Dark abstract orb with glowing rings, used as an ambient texture for the login/registration screen."
+    },
+    {
+       "category": "abstract_accents",
+       "url": "https://images.pexels.com/photos/10587081/pexels-photo-10587081.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=650&w=940",
+       "description": "Mystical plasma ball emitting colorful electric tendrils in dark room, used sparingly in dashboard headers or settings if needed."
+    }
+  ],
+  "instructions_to_main_agent": [
+    "1. Setup React + Vite + TailwindCSS project with framer-motion, three, @react-three/fiber, @react-three/drei, and @react-three/postprocessing.",
+    "2. Configure Tailwind with the color palette provided, adding custom variables for the active emotion color.",
+    "3. Set up a global 'EmotionContext' to hold the current emotion state ('neutral', 'feliz', etc.) and pass colors down to components and the Three.js Canvas.",
+    "4. Build the Three.js Orb component: position it absolutely at the top-center of the main view. Use 'framer-motion-3d' or useFrame to interpolate colors and mesh distortion smoothly when EmotionContext changes.",
+    "5. Build the main layout: Sidebar (Left) + Chat View (Right/Center). Ensure the chat container has the CSS 'mask-image' linear gradient at the top so text fades away before touching the orb.",
+    "6. Build the Chat interface with a streaming typing effect.",
+    "7. Implement Shadcn/UI for the Identity Settings and Memory Panels, ensuring they adopt the dark, glassmorphic styling and override default borders/colors to match the 'Cinematic Neon' vibe.",
+    "8. Create the Dashboard for Emotional Analytics using Recharts, mapping the graph to the emotion color palette.",
+    "9. Implement Login/Register using the 'login_background' media URL as an ambient background.",
+    "10. Validate that ALL interactive elements (buttons, inputs, tabs, chart points) have a 'data-testid' attribute."
+  ]
+}
