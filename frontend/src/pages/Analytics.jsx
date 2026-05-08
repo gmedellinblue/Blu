@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, EMOTIONS } from "@/lib/api";
+import { api } from "@/lib/api";
+import { useEmotion } from "@/context/EmotionContext";
 import { Link } from "react-router-dom";
 import { ArrowLeft } from "lucide-react";
 import {
@@ -8,6 +9,7 @@ import {
 
 export default function Analytics() {
   const [data, setData] = useState(null);
+  const { emotionsMap } = useEmotion();
 
   useEffect(() => {
     api.get("/analytics/emotions").then((r) => setData(r.data));
@@ -16,10 +18,10 @@ export default function Analytics() {
   if (!data) return <div className="min-h-screen bg-[#050507] text-zinc-400 grid place-items-center">Cargando...</div>;
 
   const chartData = Object.entries(data.counts).map(([emotion, count]) => ({
-    emotion: EMOTIONS[emotion]?.label || emotion,
+    emotion: emotionsMap[emotion]?.label || emotion,
     key: emotion,
     count,
-    fill: EMOTIONS[emotion]?.primary || "#888",
+    fill: emotionsMap[emotion]?.primary || "#888",
   }));
 
   return (

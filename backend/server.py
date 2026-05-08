@@ -205,8 +205,13 @@ async def get_user_emotion_settings(user_id: str) -> dict:
     }
 
 
+def _strip_accents(s: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c))
+
+
 def detect_emotion(text: str, keywords: dict | None = None, sensitivity: int = 1, available: list | None = None) -> str:
-    t = text.lower()
+    t = _strip_accents(text.lower())
     kw_map = keywords or DEFAULT_EMOTION_KEYWORDS
     valid = set(available) if available else set(EMOTIONS) | set(kw_map.keys())
     scores = {e: 0 for e in valid}
@@ -214,7 +219,9 @@ def detect_emotion(text: str, keywords: dict | None = None, sensitivity: int = 1
         if emo not in valid:
             continue
         for kw in kws:
-            if kw and kw in t:
+            if not kw:
+                continue
+            if _strip_accents(kw.lower()) in t:
                 scores[emo] += 1
     if not scores:
         return "neutral"
@@ -226,22 +233,49 @@ def tokenize(text: str) -> set:
     return {w for w in re.findall(r"\w+", text.lower()) if len(w) > 3}
 
 async def recall_memories(user_id: str, query: str, limit: int = 6) -> List[dict]:
-    q_tokens = tokenize(query)
-    if not q_tokens:
-        return []
+    """Always include core semantic memories (identity facts) + keyword-relevant from any type."""
     cursor = db.memories.find(
         {"user_id": user_id},
         {"_id": 0, "id": 1, "type": 1, "content": 1, "tags": 1, "created_at": 1},
     ).sort("created_at", -1).limit(200)
     items = await cursor.to_list(200)
-    scored = []
-    for m in items:
-        m_tokens = tokenize(m.get("content", "") + " " + " ".join(m.get("tags", [])))
-        score = len(q_tokens & m_tokens)
-        if score > 0:
-            scored.append((score, m))
-    scored.sort(key=lambda x: (-x[0], x[1].get("created_at", "")))
-    return [m for _, m in scored[:limit]]
+    if not items:
+        return []
+
+    q_tokens = tokenize(query)
+
+    # 1) Always include the most recent semantic memories (identity / preferences)
+    semantic_recent = [m for m in items if m.get("type") == "semantic"][:4]
+    selected_ids = {id(m) for m in semantic_recent}
+    selected = list(semantic_recent)
+
+    # 2) Add keyword-relevant memories from any type
+    if q_tokens:
+        scored = []
+        for m in items:
+            if id(m) in selected_ids:
+                continue
+            m_tokens = tokenize(m.get("content", "") + " " + " ".join(m.get("tags", [])))
+            score = len(q_tokens & m_tokens)
+            if score > 0:
+                scored.append((score, m))
+        scored.sort(key=lambda x: (-x[0], x[1].get("created_at", "")))
+        for _, m in scored:
+            if len(selected) >= limit:
+                break
+            selected.append(m)
+
+    # 3) Fill remaining slots with most recent episodic if still under limit
+    if len(selected) < limit:
+        for m in items:
+            if id(m) in {id(s) for s in selected}:
+                continue
+            if m.get("type") == "episodic":
+                selected.append(m)
+                if len(selected) >= limit:
+                    break
+
+    return selected[:limit]
 
 # === System prompt builder ===
 def build_system_prompt(user: dict, blue_name: str, emotion: str, memories: List[dict], hostility_streak: int) -> str:
@@ -680,26 +714,31 @@ async def emotion_analytics(user: dict = Depends(get_current_user)):
         {"_id": 0, "emotion": 1, "created_at": 1, "conversation_id": 1},
     ).sort("created_at", 1).to_list(2000)
 
-    counts = {e: 0 for e in EMOTIONS}
+    settings = await get_user_emotion_settings(user["id"])
+    all_ids = list(settings["palettes"].keys())
+    counts = {e: 0 for e in all_ids}
     for it in items:
-        if it["emotion"] in counts:
-            counts[it["emotion"]] += 1
+        emo = it.get("emotion")
+        if emo in counts:
+            counts[emo] += 1
+        elif emo:  # legacy: log entries from emotions that no longer exist
+            counts[emo] = counts.get(emo, 0) + 1
 
     # Recommendations
     recs = []
     total = sum(counts.values()) or 1
-    if counts["tensa"] / total > 0.2:
+    if counts.get("tensa", 0) / total > 0.2:
         recs.append("Detecto bastante tensión últimamente. Considera 5 minutos de respiración consciente o una caminata corta.")
-    if counts["triste"] / total > 0.25:
+    if counts.get("triste", 0) / total > 0.25:
         recs.append("Has estado triste varias veces. Hablar con alguien de confianza o escribir lo que sientes puede ayudar.")
-    if counts["feliz"] / total > 0.3:
+    if counts.get("feliz", 0) / total > 0.3:
         recs.append("Tu energía positiva está alta — buen momento para impulsar un proyecto que tengas pendiente.")
-    if counts["filosofica"] / total > 0.15:
+    if counts.get("filosofica", 0) / total > 0.15:
         recs.append("Estás en modo reflexivo. Anota tus ideas; suelen volverse insights valiosos.")
     if not recs:
         recs.append("Todo en equilibrio. Sigue cultivando lo que te hace bien.")
 
-    return {"counts": counts, "timeline": items, "recommendations": recs}
+    return {"counts": counts, "timeline": items, "recommendations": recs, "labels": settings["labels"]}
 
 # === Routes: Admin ===
 @api_router.get("/admin/users")

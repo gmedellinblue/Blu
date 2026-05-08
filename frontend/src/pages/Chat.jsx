@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, EMOTIONS } from "@/lib/api";
+import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { useEmotion } from "@/context/EmotionContext";
 import Sidebar from "@/components/Sidebar";
@@ -22,7 +22,7 @@ function useViewportOrbSize() {
 
 export default function Chat() {
   const { user } = useAuth();
-  const { emotion, setEmotion, palette } = useEmotion();
+  const { emotion, setEmotion, palette, emotionsMap } = useEmotion();
   const [convId, setConvId] = useState(null);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
@@ -118,7 +118,7 @@ export default function Chat() {
             <Menu size={22} />
           </button>
           <span className="text-xs uppercase tracking-[0.25em]" style={{ color: palette.primary }}>
-            {EMOTIONS[emotion].label}
+            {emotionsMap[emotion]?.label || palette.label || "Neutral"}
           </span>
           <span className="w-9" />
         </div>
@@ -131,7 +131,7 @@ export default function Chat() {
               {blueName}
             </h2>
             <p className="hidden md:block text-xs uppercase tracking-[0.3em] mt-1" style={{ color: palette.primary }} data-testid="emotion-label">
-              {EMOTIONS[emotion].label}
+              {emotionsMap[emotion]?.label || palette.label || "Neutral"}
             </p>
           </div>
         </div>
@@ -160,10 +160,10 @@ export default function Chat() {
                     <div className={`max-w-[88%] sm:max-w-[80%] ${m.role === "user" ? "ml-auto" : "mr-auto"}`}>
                       {m.role === "assistant" ? (
                         <div>
-                          <p className="text-[11px] uppercase tracking-widest mb-1" style={{ color: EMOTIONS[m.emotion]?.primary || palette.primary }}>
+                          <p className="text-[11px] uppercase tracking-widest mb-1" style={{ color: emotionsMap[m.emotion]?.primary || palette.primary }}>
                             {blueName}
                           </p>
-                          <p className="text-zinc-100 leading-relaxed whitespace-pre-wrap text-sm sm:text-base" style={{ textShadow: `0 0 18px ${EMOTIONS[m.emotion]?.glow || palette.glow}` }}>
+                          <p className="text-zinc-100 leading-relaxed whitespace-pre-wrap text-sm sm:text-base" style={{ textShadow: `0 0 18px ${emotionsMap[m.emotion]?.glow || palette.glow}` }}>
                             {m.content}
                           </p>
                         </div>
