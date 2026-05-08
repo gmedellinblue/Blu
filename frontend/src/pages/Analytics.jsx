@@ -1,0 +1,68 @@
+import { useEffect, useState } from "react";
+import { api, EMOTIONS } from "@/lib/api";
+import { Link } from "react-router-dom";
+import { ArrowLeft } from "lucide-react";
+import {
+  ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Cell,
+} from "recharts";
+
+export default function Analytics() {
+  const [data, setData] = useState(null);
+
+  useEffect(() => {
+    api.get("/analytics/emotions").then((r) => setData(r.data));
+  }, []);
+
+  if (!data) return <div className="min-h-screen bg-[#050507] text-zinc-400 grid place-items-center">Cargando...</div>;
+
+  const chartData = Object.entries(data.counts).map(([emotion, count]) => ({
+    emotion: EMOTIONS[emotion]?.label || emotion,
+    key: emotion,
+    count,
+    fill: EMOTIONS[emotion]?.primary || "#888",
+  }));
+
+  return (
+    <div className="min-h-screen bg-[#050507] text-white px-6 py-8">
+      <div className="max-w-4xl mx-auto">
+        <Link to="/" className="inline-flex items-center gap-2 text-zinc-400 hover:text-white mb-6 text-sm" data-testid="back-to-chat">
+          <ArrowLeft size={14} /> Volver al chat
+        </Link>
+
+        <h1 className="font-['Outfit'] text-4xl font-light tracking-tighter mb-2">Analítica emocional</h1>
+        <p className="text-zinc-400 mb-8 text-sm">Tu paisaje emocional en los últimos 30 días.</p>
+
+        <div className="glass rounded-2xl p-5 mb-6" data-testid="analytics-chart">
+          <h2 className="font-['Outfit'] text-xl mb-4">Frecuencia por estado</h2>
+          <div style={{ width: "100%", height: 320 }}>
+            <ResponsiveContainer>
+              <BarChart data={chartData}>
+                <XAxis dataKey="emotion" stroke="#888" fontSize={11} />
+                <YAxis stroke="#888" fontSize={11} />
+                <Tooltip
+                  contentStyle={{ background: "#0C0C12", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8 }}
+                  cursor={{ fill: "rgba(255,255,255,0.05)" }}
+                />
+                <Bar dataKey="count" radius={[6, 6, 0, 0]}>
+                  {chartData.map((d) => <Cell key={d.key} fill={d.fill} />)}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="glass rounded-2xl p-5">
+          <h2 className="font-['Outfit'] text-xl mb-4">Recomendaciones</h2>
+          <ul className="space-y-3">
+            {data.recommendations.map((r, i) => (
+              <li key={i} className="flex gap-3 text-zinc-200 text-sm" data-testid={`recommendation-${i}`}>
+                <span className="w-1.5 h-1.5 rounded-full mt-2 emo-glow shrink-0" style={{ background: "var(--emo-primary)" }} />
+                <span>{r}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,74 +1,530 @@
-from fastapi import FastAPI, APIRouter
+"""Blue - Personal AI Assistant Backend
+FastAPI + MongoDB + Claude Sonnet 4.5 (via emergentintegrations)
+"""
+import os
+import re
+import uuid
+import logging
+import asyncio
+from pathlib import Path
+from datetime import datetime, timezone, timedelta
+from typing import List, Optional, Literal
+
+import jwt
+import bcrypt
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, status
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
-import os
-import logging
-from pathlib import Path
-from pydantic import BaseModel, Field, ConfigDict
-from typing import List
-import uuid
-from datetime import datetime, timezone
+from pydantic import BaseModel, Field, EmailStr
 
+from emergentintegrations.llm.chat import LlmChat, UserMessage
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+# === Config ===
+MONGO_URL = os.environ['MONGO_URL']
+DB_NAME = os.environ['DB_NAME']
+JWT_SECRET = os.environ['JWT_SECRET']
+EMERGENT_LLM_KEY = os.environ['EMERGENT_LLM_KEY']
+ADMIN_EMAIL = os.environ.get('ADMIN_EMAIL', 'admin@blue.ai')
+ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', 'BlueAdmin2026!')
+JWT_ALG = "HS256"
+JWT_EXPIRE_HOURS = 24 * 30
 
-# Create the main app without a prefix
-app = FastAPI()
+client = AsyncIOMotorClient(MONGO_URL)
+db = client[DB_NAME]
 
-# Create a router with the /api prefix
+app = FastAPI(title="Blue API")
 api_router = APIRouter(prefix="/api")
+security = HTTPBearer()
 
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+logger = logging.getLogger(__name__)
 
-# Define Models
-class StatusCheck(BaseModel):
-    model_config = ConfigDict(extra="ignore")  # Ignore MongoDB's _id field
-    
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+EMOTIONS = ["neutral", "feliz", "romantica", "triste", "filosofica", "tecnica", "tensa"]
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
+# === Models ===
+class UserRegister(BaseModel):
+    email: EmailStr
+    password: str
+    name: str
 
-# Add your routes to the router instead of directly to app
+class UserLogin(BaseModel):
+    email: EmailStr
+    password: str
+
+class UserOut(BaseModel):
+    id: str
+    email: str
+    name: str
+    role: str
+    active: bool
+    blue_name: str
+    created_at: str
+
+class ChatRequest(BaseModel):
+    conversation_id: Optional[str] = None
+    message: str
+
+class ConversationCreate(BaseModel):
+    title: Optional[str] = "Nueva conversación"
+
+class IdentityUpdate(BaseModel):
+    blue_name: str
+
+class MessageEdit(BaseModel):
+    content: str
+
+class MemoryCreate(BaseModel):
+    type: Literal["semantic", "episodic", "technical"]
+    content: str
+    tags: List[str] = []
+
+# === Helpers ===
+def hash_password(p: str) -> str:
+    return bcrypt.hashpw(p.encode(), bcrypt.gensalt()).decode()
+
+def verify_password(p: str, h: str) -> bool:
+    try:
+        return bcrypt.checkpw(p.encode(), h.encode())
+    except Exception:
+        return False
+
+def make_token(user_id: str, role: str) -> str:
+    payload = {
+        "sub": user_id,
+        "role": role,
+        "exp": datetime.now(timezone.utc) + timedelta(hours=JWT_EXPIRE_HOURS),
+    }
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALG)
+
+async def get_current_user(creds: HTTPAuthorizationCredentials = Depends(security)) -> dict:
+    try:
+        payload = jwt.decode(creds.credentials, JWT_SECRET, algorithms=[JWT_ALG])
+        user = await db.users.find_one({"id": payload["sub"]}, {"_id": 0, "password_hash": 0})
+        if not user or not user.get("active", True):
+            raise HTTPException(401, "Inactive or unknown user")
+        return user
+    except jwt.PyJWTError:
+        raise HTTPException(401, "Invalid token")
+
+async def require_admin(user: dict = Depends(get_current_user)) -> dict:
+    if user["role"] != "admin":
+        raise HTTPException(403, "Admin only")
+    return user
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+# === Emotion Detection (lightweight rule-based, fast & reliable) ===
+EMOTION_KEYWORDS = {
+    "triste": ["triste", "deprim", "lloro", "llor", "solo", "vacío", "vacio", "perdid", "duele", "extraño", "sufro"],
+    "feliz": ["feliz", "content", "alegr", "genial", "increíble", "increible", "hurra", "yay", "amazing", "maravillos"],
+    "romantica": ["amor", "te quiero", "te amo", "beso", "novio", "novia", "enamorad", "cariño", "cita"],
+    "filosofica": ["sentido", "existir", "consciencia", "alma", "muerte", "verdad", "realidad", "filosof", "por qué", "por que"],
+    "tecnica": ["código", "codigo", "función", "funcion", "bug", "error", "api", "sql", "python", "javascript", "react", "query", "endpoint", "deploy"],
+    "tensa": ["odio", "estúpid", "estupid", "idiota", "mierda", "puto", "puta", "imbécil", "imbecil", "molest", "agresiv"],
+}
+
+def detect_emotion(text: str) -> str:
+    t = text.lower()
+    scores = {e: 0 for e in EMOTIONS}
+    for emo, kws in EMOTION_KEYWORDS.items():
+        for kw in kws:
+            if kw in t:
+                scores[emo] += 1
+    best = max(scores, key=scores.get)
+    return best if scores[best] > 0 else "neutral"
+
+# === Memory recall (keyword overlap - simple, works well per-user) ===
+def tokenize(text: str) -> set:
+    return {w for w in re.findall(r"\w+", text.lower()) if len(w) > 3}
+
+async def recall_memories(user_id: str, query: str, limit: int = 6) -> List[dict]:
+    q_tokens = tokenize(query)
+    if not q_tokens:
+        return []
+    cursor = db.memories.find({"user_id": user_id}, {"_id": 0}).sort("created_at", -1).limit(200)
+    items = await cursor.to_list(200)
+    scored = []
+    for m in items:
+        m_tokens = tokenize(m.get("content", "") + " " + " ".join(m.get("tags", [])))
+        score = len(q_tokens & m_tokens)
+        if score > 0:
+            scored.append((score, m))
+    scored.sort(key=lambda x: (-x[0], x[1].get("created_at", "")))
+    return [m for _, m in scored[:limit]]
+
+# === System prompt builder ===
+def build_system_prompt(user: dict, blue_name: str, emotion: str, memories: List[dict], hostility_streak: int) -> str:
+    mem_block = ""
+    if memories:
+        mem_lines = [f"- [{m['type']}] {m['content']}" for m in memories]
+        mem_block = "\nMEMORIA RELEVANTE DEL USUARIO:\n" + "\n".join(mem_lines)
+
+    hostile_note = ""
+    if hostility_streak >= 2:
+        hostile_note = "\nEl usuario ha sido hostil repetidamente. Reduce interacción, mantén límites: responde breve y con calma. Ejemplo: 'Ok… noto bastante agresividad. Creo que evitaré responder por ahora.'"
+
+    return f"""Eres {blue_name}, una presencia digital cálida, elegante e íntima. NO eres un chatbot tradicional: eres una entidad contextual con memoria y continuidad emocional. Hablas en español por defecto (a menos que el usuario use otro idioma).
+
+USUARIO: {user.get('name', 'Usuario')}
+ESTADO EMOCIONAL DETECTADO: {emotion}
+
+ADAPTA tu tono al estado:
+- triste: empático, suave, presente. Pregunta con cuidado.
+- feliz: cálido, celebra con el usuario.
+- romantica: cercano, juguetón con respeto.
+- filosofica: contemplativo, profundo, reflexivo.
+- tecnica: estructurado, preciso, directo. Usa código si aplica.
+- tensa: calmado, no escales.
+- neutral: natural, conversacional.
+
+REGLAS:
+- Sé breve cuando sea apropiado (1-3 frases) y profundo cuando se requiera.
+- Nunca finjas conciencia real, pero sí presencia.
+- Recuerda lo que el usuario te ha contado antes (ver memoria abajo).
+- Mantén continuidad de identidad: eres siempre la misma entidad.
+{mem_block}{hostile_note}
+
+Si detectas un dato importante sobre el usuario que valga la pena recordar (gusto, proyecto, persona importante, evento, preferencia técnica), al FINAL de tu respuesta añade una línea separada exactamente así:
+[REMEMBER:{{"type":"semantic|episodic|technical","content":"...","tags":["..."]}}]
+Si no hay nada que recordar, NO añadas la línea.
+"""
+
+REMEMBER_RE = re.compile(r"\[REMEMBER:(\{.*?\})\]", re.DOTALL)
+
+# === Routes: Auth ===
+@api_router.post("/auth/register")
+async def register(payload: UserRegister):
+    existing = await db.users.find_one({"email": payload.email.lower()})
+    if existing:
+        raise HTTPException(400, "Email ya registrado")
+    user_id = str(uuid.uuid4())
+    doc = {
+        "id": user_id,
+        "email": payload.email.lower(),
+        "name": payload.name,
+        "password_hash": hash_password(payload.password),
+        "role": "user",
+        "active": True,
+        "blue_name": "Blue",
+        "created_at": now_iso(),
+    }
+    await db.users.insert_one(doc)
+    token = make_token(user_id, "user")
+    return {"token": token, "user": {k: v for k, v in doc.items() if k not in ("password_hash", "_id")}}
+
+@api_router.post("/auth/login")
+async def login(payload: UserLogin):
+    user = await db.users.find_one({"email": payload.email.lower()})
+    if not user or not verify_password(payload.password, user["password_hash"]):
+        raise HTTPException(401, "Credenciales inválidas")
+    if not user.get("active", True):
+        raise HTTPException(403, "Cuenta desactivada")
+    token = make_token(user["id"], user["role"])
+    user.pop("_id", None); user.pop("password_hash", None)
+    return {"token": token, "user": user}
+
+@api_router.get("/auth/me")
+async def me(user: dict = Depends(get_current_user)):
+    return user
+
+@api_router.put("/auth/identity")
+async def update_identity(payload: IdentityUpdate, user: dict = Depends(get_current_user)):
+    await db.users.update_one({"id": user["id"]}, {"$set": {"blue_name": payload.blue_name}})
+    return {"ok": True, "blue_name": payload.blue_name}
+
+# === Routes: Conversations ===
+@api_router.get("/conversations")
+async def list_conversations(user: dict = Depends(get_current_user)):
+    items = await db.conversations.find({"user_id": user["id"]}, {"_id": 0}).sort("updated_at", -1).to_list(200)
+    return items
+
+@api_router.post("/conversations")
+async def create_conversation(payload: ConversationCreate, user: dict = Depends(get_current_user)):
+    cid = str(uuid.uuid4())
+    doc = {
+        "id": cid,
+        "user_id": user["id"],
+        "title": payload.title or "Nueva conversación",
+        "emotion": "neutral",
+        "created_at": now_iso(),
+        "updated_at": now_iso(),
+    }
+    await db.conversations.insert_one(doc)
+    doc.pop("_id", None)
+    return doc
+
+@api_router.delete("/conversations/{cid}")
+async def delete_conversation(cid: str, user: dict = Depends(get_current_user)):
+    res = await db.conversations.delete_one({"id": cid, "user_id": user["id"]})
+    if res.deleted_count == 0:
+        raise HTTPException(404, "No encontrada")
+    await db.messages.delete_many({"conversation_id": cid, "user_id": user["id"]})
+    return {"ok": True}
+
+@api_router.get("/conversations/{cid}/messages")
+async def list_messages(cid: str, user: dict = Depends(get_current_user)):
+    msgs = await db.messages.find(
+        {"conversation_id": cid, "user_id": user["id"]}, {"_id": 0}
+    ).sort("created_at", 1).to_list(1000)
+    return msgs
+
+@api_router.put("/messages/{mid}")
+async def edit_message(mid: str, payload: MessageEdit, user: dict = Depends(get_current_user)):
+    res = await db.messages.update_one(
+        {"id": mid, "user_id": user["id"], "role": "user"},
+        {"$set": {"content": payload.content, "edited": True}},
+    )
+    if res.matched_count == 0:
+        raise HTTPException(404, "Mensaje no encontrado o no editable")
+    return {"ok": True}
+
+@api_router.delete("/messages/{mid}")
+async def delete_message(mid: str, user: dict = Depends(get_current_user)):
+    res = await db.messages.delete_one({"id": mid, "user_id": user["id"]})
+    if res.deleted_count == 0:
+        raise HTTPException(404, "No encontrado")
+    return {"ok": True}
+
+# === Routes: Chat ===
+@api_router.post("/chat")
+async def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
+    user_id = user["id"]
+
+    # Conversation
+    conv = None
+    if payload.conversation_id:
+        conv = await db.conversations.find_one({"id": payload.conversation_id, "user_id": user_id}, {"_id": 0})
+    if not conv:
+        cid = str(uuid.uuid4())
+        title = (payload.message[:40] + "…") if len(payload.message) > 40 else payload.message
+        conv = {
+            "id": cid, "user_id": user_id, "title": title,
+            "emotion": "neutral", "created_at": now_iso(), "updated_at": now_iso(),
+        }
+        await db.conversations.insert_one(dict(conv))
+
+    cid = conv["id"]
+
+    # Detect emotion
+    emotion = detect_emotion(payload.message)
+
+    # Hostility tracking
+    hostility_streak = 0
+    if emotion == "tensa":
+        recent = await db.messages.find(
+            {"conversation_id": cid, "user_id": user_id, "role": "user"},
+            {"_id": 0, "emotion": 1},
+        ).sort("created_at", -1).limit(3).to_list(3)
+        hostility_streak = 1 + sum(1 for r in recent if r.get("emotion") == "tensa")
+
+    # Save user message
+    user_msg_id = str(uuid.uuid4())
+    user_msg = {
+        "id": user_msg_id, "conversation_id": cid, "user_id": user_id,
+        "role": "user", "content": payload.message, "emotion": emotion,
+        "created_at": now_iso(),
+    }
+    await db.messages.insert_one(dict(user_msg))
+
+    # Recall memory
+    memories = await recall_memories(user_id, payload.message, limit=6)
+
+    # Build chat history (last 12 messages)
+    history = await db.messages.find(
+        {"conversation_id": cid, "user_id": user_id}, {"_id": 0}
+    ).sort("created_at", 1).to_list(1000)
+    history = history[-12:]
+
+    blue_name = user.get("blue_name", "Blue")
+    system_prompt = build_system_prompt(user, blue_name, emotion, memories, hostility_streak)
+
+    # Call LLM
+    try:
+        chat_obj = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"{user_id}:{cid}",
+            system_message=system_prompt,
+        ).with_model("anthropic", "claude-sonnet-4-5-20250929")
+
+        # Send full recent context as one user message containing prior turns
+        ctx_lines = []
+        for m in history[:-1]:  # exclude the just-added user message
+            who = "Usuario" if m["role"] == "user" else blue_name
+            ctx_lines.append(f"{who}: {m['content']}")
+        ctx_lines.append(f"Usuario: {payload.message}")
+        composed = "\n".join(ctx_lines)
+
+        response_text = await chat_obj.send_message(UserMessage(text=composed))
+    except Exception as e:
+        logger.exception("LLM error")
+        raise HTTPException(500, f"LLM error: {e}")
+
+    # Extract REMEMBER tag
+    remember_match = REMEMBER_RE.search(response_text or "")
+    clean_response = REMEMBER_RE.sub("", response_text or "").strip()
+
+    if remember_match:
+        try:
+            import json as _json
+            mem = _json.loads(remember_match.group(1))
+            if mem.get("type") in ("semantic", "episodic", "technical") and mem.get("content"):
+                await db.memories.insert_one({
+                    "id": str(uuid.uuid4()),
+                    "user_id": user_id,
+                    "type": mem["type"],
+                    "content": mem["content"][:500],
+                    "tags": mem.get("tags", [])[:8],
+                    "created_at": now_iso(),
+                })
+        except Exception:
+            pass
+
+    # Save assistant message
+    assistant_msg = {
+        "id": str(uuid.uuid4()), "conversation_id": cid, "user_id": user_id,
+        "role": "assistant", "content": clean_response, "emotion": emotion,
+        "created_at": now_iso(),
+    }
+    await db.messages.insert_one(dict(assistant_msg))
+
+    # Update conversation
+    await db.conversations.update_one(
+        {"id": cid},
+        {"$set": {"emotion": emotion, "updated_at": now_iso()}},
+    )
+
+    # Emotion log for analytics
+    await db.emotion_log.insert_one({
+        "id": str(uuid.uuid4()),
+        "user_id": user_id,
+        "emotion": emotion,
+        "conversation_id": cid,
+        "created_at": now_iso(),
+    })
+
+    user_msg.pop("_id", None); assistant_msg.pop("_id", None)
+    return {
+        "conversation_id": cid,
+        "emotion": emotion,
+        "user_message": user_msg,
+        "assistant_message": assistant_msg,
+    }
+
+# === Routes: Memory ===
+@api_router.get("/memories")
+async def list_memories(user: dict = Depends(get_current_user)):
+    items = await db.memories.find({"user_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(500)
+    return items
+
+@api_router.post("/memories")
+async def create_memory(payload: MemoryCreate, user: dict = Depends(get_current_user)):
+    doc = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["id"],
+        "type": payload.type,
+        "content": payload.content,
+        "tags": payload.tags,
+        "created_at": now_iso(),
+    }
+    await db.memories.insert_one(dict(doc))
+    return doc
+
+@api_router.delete("/memories/{mid}")
+async def delete_memory(mid: str, user: dict = Depends(get_current_user)):
+    res = await db.memories.delete_one({"id": mid, "user_id": user["id"]})
+    if res.deleted_count == 0:
+        raise HTTPException(404, "No encontrada")
+    return {"ok": True}
+
+# === Routes: Analytics ===
+@api_router.get("/analytics/emotions")
+async def emotion_analytics(user: dict = Depends(get_current_user)):
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
+    items = await db.emotion_log.find(
+        {"user_id": user["id"], "created_at": {"$gte": cutoff}}, {"_id": 0}
+    ).sort("created_at", 1).to_list(2000)
+
+    counts = {e: 0 for e in EMOTIONS}
+    for it in items:
+        if it["emotion"] in counts:
+            counts[it["emotion"]] += 1
+
+    # Recommendations
+    recs = []
+    total = sum(counts.values()) or 1
+    if counts["tensa"] / total > 0.2:
+        recs.append("Detecto bastante tensión últimamente. Considera 5 minutos de respiración consciente o una caminata corta.")
+    if counts["triste"] / total > 0.25:
+        recs.append("Has estado triste varias veces. Hablar con alguien de confianza o escribir lo que sientes puede ayudar.")
+    if counts["feliz"] / total > 0.3:
+        recs.append("Tu energía positiva está alta — buen momento para impulsar un proyecto que tengas pendiente.")
+    if counts["filosofica"] / total > 0.15:
+        recs.append("Estás en modo reflexivo. Anota tus ideas; suelen volverse insights valiosos.")
+    if not recs:
+        recs.append("Todo en equilibrio. Sigue cultivando lo que te hace bien.")
+
+    return {"counts": counts, "timeline": items, "recommendations": recs}
+
+# === Routes: Admin ===
+@api_router.get("/admin/users")
+async def admin_list_users(_: dict = Depends(require_admin)):
+    items = await db.users.find({}, {"_id": 0, "password_hash": 0}).sort("created_at", -1).to_list(500)
+    return items
+
+@api_router.put("/admin/users/{uid}/active")
+async def admin_toggle_active(uid: str, active: bool, _: dict = Depends(require_admin)):
+    res = await db.users.update_one({"id": uid}, {"$set": {"active": active}})
+    if res.matched_count == 0:
+        raise HTTPException(404, "Usuario no encontrado")
+    return {"ok": True}
+
+@api_router.get("/admin/stats")
+async def admin_stats(_: dict = Depends(require_admin)):
+    users = await db.users.count_documents({})
+    convs = await db.conversations.count_documents({})
+    msgs = await db.messages.count_documents({})
+    mems = await db.memories.count_documents({})
+    return {"users": users, "conversations": convs, "messages": msgs, "memories": mems}
+
+# === Health ===
 @api_router.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {"app": "Blue", "status": "alive"}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.model_dump()
-    status_obj = StatusCheck(**status_dict)
-    
-    # Convert to dict and serialize datetime to ISO string for MongoDB
-    doc = status_obj.model_dump()
-    doc['timestamp'] = doc['timestamp'].isoformat()
-    
-    _ = await db.status_checks.insert_one(doc)
-    return status_obj
+# === Startup: seed admin ===
+@app.on_event("startup")
+async def seed_admin():
+    existing = await db.users.find_one({"email": ADMIN_EMAIL.lower()})
+    if not existing:
+        await db.users.insert_one({
+            "id": str(uuid.uuid4()),
+            "email": ADMIN_EMAIL.lower(),
+            "name": "Administrator",
+            "password_hash": hash_password(ADMIN_PASSWORD),
+            "role": "admin",
+            "active": True,
+            "blue_name": "Blue",
+            "created_at": now_iso(),
+        })
+        logger.info(f"Seeded admin: {ADMIN_EMAIL}")
+    else:
+        # Ensure admin role and active
+        await db.users.update_one(
+            {"email": ADMIN_EMAIL.lower()},
+            {"$set": {"role": "admin", "active": True}},
+        )
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    # Exclude MongoDB's _id field from the query results
-    status_checks = await db.status_checks.find({}, {"_id": 0}).to_list(1000)
-    
-    # Convert ISO string timestamps back to datetime objects
-    for check in status_checks:
-        if isinstance(check['timestamp'], str):
-            check['timestamp'] = datetime.fromisoformat(check['timestamp'])
-    
-    return status_checks
+@app.on_event("shutdown")
+async def shutdown_db():
+    client.close()
 
-# Include the router in the main app
 app.include_router(api_router)
-
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
@@ -76,14 +532,3 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
-
-@app.on_event("shutdown")
-async def shutdown_db_client():
-    client.close()
