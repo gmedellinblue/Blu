@@ -216,7 +216,7 @@ export default function Chat() {
         </div>
 
         {/* Input */}
-        <form onSubmit={send} className="relative z-10 px-3 sm:px-4 pb-4 sm:pb-5 pt-2 shrink-0">
+        <form onSubmit={send} className="relative z-10 px-3 sm:px-4 pb-14 sm:pb-5 pt-2 shrink-0">
           <div className="max-w-3xl mx-auto glass rounded-full px-3 sm:px-4 py-1.5 flex items-center gap-2 emo-border-focus">
             <Input
               value={input}
