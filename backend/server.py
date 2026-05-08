@@ -147,7 +147,10 @@ async def recall_memories(user_id: str, query: str, limit: int = 6) -> List[dict
     q_tokens = tokenize(query)
     if not q_tokens:
         return []
-    cursor = db.memories.find({"user_id": user_id}, {"_id": 0}).sort("created_at", -1).limit(200)
+    cursor = db.memories.find(
+        {"user_id": user_id},
+        {"_id": 0, "id": 1, "type": 1, "content": 1, "tags": 1, "created_at": 1},
+    ).sort("created_at", -1).limit(200)
     items = await cursor.to_list(200)
     scored = []
     for m in items:
@@ -335,11 +338,12 @@ async def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
     # Recall memory
     memories = await recall_memories(user_id, payload.message, limit=6)
 
-    # Build chat history (last 12 messages)
-    history = await db.messages.find(
-        {"conversation_id": cid, "user_id": user_id}, {"_id": 0}
-    ).sort("created_at", 1).to_list(1000)
-    history = history[-12:]
+    # Build chat history (last 12 messages, fetched directly from DB)
+    history_desc = await db.messages.find(
+        {"conversation_id": cid, "user_id": user_id},
+        {"_id": 0, "role": 1, "content": 1, "created_at": 1},
+    ).sort("created_at", -1).limit(12).to_list(12)
+    history = list(reversed(history_desc))
 
     blue_name = user.get("blue_name", "Blue")
     system_prompt = build_system_prompt(user, blue_name, emotion, memories, hostility_streak)
@@ -447,7 +451,8 @@ async def delete_memory(mid: str, user: dict = Depends(get_current_user)):
 async def emotion_analytics(user: dict = Depends(get_current_user)):
     cutoff = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
     items = await db.emotion_log.find(
-        {"user_id": user["id"], "created_at": {"$gte": cutoff}}, {"_id": 0}
+        {"user_id": user["id"], "created_at": {"$gte": cutoff}},
+        {"_id": 0, "emotion": 1, "created_at": 1, "conversation_id": 1},
     ).sort("created_at", 1).to_list(2000)
 
     counts = {e: 0 for e in EMOTIONS}
