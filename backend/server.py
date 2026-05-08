@@ -98,6 +98,10 @@ class CustomEmotionCreate(BaseModel):
     secondary: str                        # hex color
     keywords: List[str] = []
 
+class KeywordSuggestRequest(BaseModel):
+    label: str
+    hint: Optional[str] = None
+
 # === Helpers ===
 def hash_password(p: str) -> str:
     return bcrypt.hashpw(p.encode(), bcrypt.gensalt()).decode()
@@ -497,6 +501,68 @@ async def preview_emotion_detection(payload: ChatRequest, user: dict = Depends(g
     available = list(settings["palettes"].keys())
     emotion = detect_emotion(payload.message, settings["keywords"], settings["sensitivity"], available)
     return {"emotion": emotion, "palette": settings["palettes"][emotion], "label": settings["labels"].get(emotion, emotion)}
+
+@api_router.post("/settings/emotions/suggest-keywords")
+async def suggest_keywords(payload: KeywordSuggestRequest, user: dict = Depends(get_current_user)):
+    """Use Claude to generate Spanish keywords (stems, synonyms, inflections) for a custom emotion."""
+    label = payload.label.strip()
+    if not label:
+        raise HTTPException(400, "Nombre requerido")
+    hint = (payload.hint or "").strip()
+
+    system_msg = (
+        "Eres un asistente lingüístico experto en español. Tu tarea es generar palabras clave "
+        "para detectar una emoción en un texto del usuario, mediante coincidencia por substring. "
+        "Devuelve SOLO un JSON con la forma {\"keywords\": [\"...\", \"...\"]} sin explicaciones."
+    )
+    user_text = (
+        f"Emoción: {label}\n"
+        + (f"Contexto/intención: {hint}\n" if hint else "")
+        + "Genera entre 10 y 16 palabras clave útiles, incluyendo:\n"
+        "- raíces / stems cortos (ej: 'soñ' captura 'soñé', 'soñar', 'soñando')\n"
+        "- sinónimos directos\n"
+        "- expresiones cortas (1-2 palabras) que delaten la emoción\n"
+        "Reglas:\n"
+        "- minúsculas, sin acentos (ej: 'sone' en vez de 'soñé')\n"
+        "- sin signos de puntuación\n"
+        "- evita palabras genéricas como 'cosa', 'algo', 'ser'\n"
+        "- prioriza captura por substring sobre exactitud morfológica\n"
+        "Devuelve SOLO el JSON."
+    )
+
+    try:
+        chat_obj = LlmChat(
+            api_key=EMERGENT_LLM_KEY,
+            session_id=f"keyword-suggest:{user['id']}:{uuid.uuid4()}",
+            system_message=system_msg,
+        ).with_model("anthropic", "claude-sonnet-4-5-20250929")
+        raw = await chat_obj.send_message(UserMessage(text=user_text))
+    except Exception as e:
+        logger.exception("LLM keyword suggestion error")
+        raise HTTPException(500, f"LLM error: {e}")
+
+    # Extract JSON
+    import json as _json
+    keywords: list[str] = []
+    m = re.search(r"\{.*\}", raw or "", re.DOTALL)
+    if m:
+        try:
+            data = _json.loads(m.group(0))
+            kws = data.get("keywords") or []
+            if isinstance(kws, list):
+                keywords = [_strip_accents(str(k)).lower().strip() for k in kws]
+                keywords = [re.sub(r"[^a-z0-9 ]", "", k) for k in keywords]
+                keywords = [k for k in keywords if k and len(k) <= 30]
+                # Deduplicate preserving order
+                seen = set(); dedup = []
+                for k in keywords:
+                    if k not in seen:
+                        seen.add(k); dedup.append(k)
+                keywords = dedup[:20]
+        except Exception:
+            pass
+
+    return {"keywords": keywords}
 
 # === Routes: Conversations ===
 @api_router.get("/conversations")

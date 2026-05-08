@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Slider } from "@/components/ui/slider";
-import { ArrowLeft, RotateCcw, Plus, X, Sparkles, Trash2, PlusCircle } from "lucide-react";
+import { ArrowLeft, RotateCcw, Plus, X, Sparkles, Trash2, PlusCircle, Wand2 } from "lucide-react";
 import Orb from "@/components/Orb";
 import { toast } from "sonner";
 
@@ -43,7 +43,9 @@ export default function EmotionSettings() {
   const [neoPrimary, setNeoPrimary] = useState("#A0E7E5");
   const [neoSecondary, setNeoSecondary] = useState("#5BC0BE");
   const [neoKeywords, setNeoKeywords] = useState("");
+  const [neoHint, setNeoHint] = useState("");
   const [neoBusy, setNeoBusy] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
 
   const load = async () => {
     const { data } = await api.get("/settings/emotions");
@@ -120,13 +122,33 @@ export default function EmotionSettings() {
       });
       toast.success(`Emoción "${data.created.label}" creada`);
       setNeoOpen(false);
-      setNeoLabel(""); setNeoKeywords("");
+      setNeoLabel(""); setNeoKeywords(""); setNeoHint("");
       await load();
       setActiveEmo(data.created.id);
       await refreshFromServer();
     } catch (e) {
       toast.error(e?.response?.data?.detail || "No se pudo crear");
     } finally { setNeoBusy(false); }
+  };
+
+  const suggestKeywordsAI = async () => {
+    if (!neoLabel.trim()) { toast.error("Escribe el nombre primero"); return; }
+    setAiBusy(true);
+    try {
+      const { data } = await api.post("/settings/emotions/suggest-keywords", {
+        label: neoLabel.trim(),
+        hint: neoHint.trim() || undefined,
+      });
+      const kws = data.keywords || [];
+      if (kws.length === 0) { toast.error("La IA no devolvió palabras"); return; }
+      // Merge with existing, dedup
+      const existing = neoKeywords.split(",").map((k) => k.trim()).filter(Boolean);
+      const merged = Array.from(new Set([...existing, ...kws]));
+      setNeoKeywords(merged.join(", "));
+      toast.success(`${kws.length} palabras sugeridas`);
+    } catch (e) {
+      toast.error(e?.response?.data?.detail || "Error al sugerir");
+    } finally { setAiBusy(false); }
   };
 
   const deleteEmotion = async (emoId) => {
@@ -271,12 +293,35 @@ export default function EmotionSettings() {
                 />
               </div>
               <div>
-                <Label className="text-zinc-300 text-xs uppercase tracking-widest">Palabras clave (coma)</Label>
+                <Label className="text-zinc-300 text-xs uppercase tracking-widest">Descripción (opcional)</Label>
+                <Input
+                  value={neoHint}
+                  onChange={(e) => setNeoHint(e.target.value)}
+                  placeholder="Ej: sentirse en un mundo de fantasía"
+                  className="bg-white/5 border-white/10 text-white mt-2"
+                  data-testid="new-emotion-hint-input"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <div className="flex items-center justify-between mb-2 flex-wrap gap-2">
+                  <Label className="text-zinc-300 text-xs uppercase tracking-widest">Palabras clave (coma)</Label>
+                  <Button
+                    type="button"
+                    onClick={suggestKeywordsAI}
+                    disabled={aiBusy || !neoLabel.trim()}
+                    variant="ghost"
+                    size="sm"
+                    className="text-xs gap-1 text-zinc-300 hover:text-white border border-white/10 rounded-full"
+                    data-testid="suggest-keywords-ai-btn"
+                  >
+                    <Wand2 size={12} /> {aiBusy ? "Pensando..." : "Sugerir con IA"}
+                  </Button>
+                </div>
                 <Input
                   value={neoKeywords}
                   onChange={(e) => setNeoKeywords(e.target.value)}
                   placeholder="recuerdo, ayer, antes..."
-                  className="bg-white/5 border-white/10 text-white mt-2"
+                  className="bg-white/5 border-white/10 text-white"
                   data-testid="new-emotion-keywords-input"
                 />
               </div>
