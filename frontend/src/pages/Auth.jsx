@@ -33,19 +33,20 @@ export default function Auth() {
     }
   };
 
+  const orbSize = typeof window !== "undefined" && window.innerWidth < 640 ? 220 : 360;
   return (
-    <div className="relative min-h-screen w-full overflow-hidden bg-[#050507] flex items-center justify-center px-6">
+    <div className="relative min-h-[100dvh] w-full overflow-hidden bg-[#050507] flex flex-col items-center justify-start sm:justify-center px-4 sm:px-6 py-8">
       <div className="absolute inset-0 opacity-40 pointer-events-none"
            style={{ background: "radial-gradient(60% 60% at 50% 30%, var(--emo-glow), transparent 70%)" }} />
-      <div className="absolute top-0 left-1/2 -translate-x-1/2 -translate-y-10 opacity-90">
-        <Orb size={360} />
+      <div className="relative sm:absolute sm:top-0 sm:left-1/2 sm:-translate-x-1/2 sm:-translate-y-10 opacity-90">
+        <Orb size={orbSize} />
       </div>
 
       <motion.div
         initial={{ opacity: 0, y: 24 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.7, ease: "easeOut" }}
-        className="relative z-10 w-full max-w-md mt-48"
+        className="relative z-10 w-full max-w-md sm:mt-48"
       >
         <div className="glass rounded-3xl p-8">
           <div className="mb-7">

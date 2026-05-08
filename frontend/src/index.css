@@ -15,8 +15,10 @@ body {
     color: #fff;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    overflow: hidden;
 }
+
+/* Only chat page locks body scroll */
+body.chat-locked { overflow: hidden; }
 
 code, pre {
     font-family: 'JetBrains Mono', monospace;

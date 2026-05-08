@@ -42,7 +42,7 @@ export default function Memory() {
   };
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white px-6 py-8">
+    <div className="min-h-[100dvh] bg-[#050507] text-white px-4 sm:px-6 py-6 sm:py-8">
       <div className="max-w-4xl mx-auto">
         <Link to="/" className="inline-flex items-center gap-2 text-zinc-400 hover:text-white mb-6 text-sm" data-testid="back-to-chat">
           <ArrowLeft size={14} /> Volver al chat
@@ -76,7 +76,7 @@ export default function Memory() {
         </div>
 
         <Tabs defaultValue="all">
-          <TabsList className="bg-white/5">
+          <TabsList className="bg-white/5 flex flex-wrap h-auto">
             <TabsTrigger value="all" data-testid="mem-tab-all">Todas</TabsTrigger>
             {TYPES.map((t) => <TabsTrigger key={t} value={t} data-testid={`mem-tab-${t}`}>{TYPE_LABEL[t]}</TabsTrigger>)}
           </TabsList>

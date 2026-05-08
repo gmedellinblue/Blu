@@ -23,7 +23,7 @@ export default function Analytics() {
   }));
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white px-6 py-8">
+    <div className="min-h-[100dvh] bg-[#050507] text-white px-4 sm:px-6 py-6 sm:py-8">
       <div className="max-w-4xl mx-auto">
         <Link to="/" className="inline-flex items-center gap-2 text-zinc-400 hover:text-white mb-6 text-sm" data-testid="back-to-chat">
           <ArrowLeft size={14} /> Volver al chat
@@ -34,10 +34,10 @@ export default function Analytics() {
 
         <div className="glass rounded-2xl p-5 mb-6" data-testid="analytics-chart">
           <h2 className="font-['Outfit'] text-xl mb-4">Frecuencia por estado</h2>
-          <div style={{ width: "100%", height: 320 }}>
+          <div style={{ width: "100%", height: 280 }} className="sm:!h-[320px]">
             <ResponsiveContainer>
-              <BarChart data={chartData}>
-                <XAxis dataKey="emotion" stroke="#888" fontSize={11} />
+              <BarChart data={chartData} margin={{ top: 5, right: 5, left: -20, bottom: 5 }}>
+                <XAxis dataKey="emotion" stroke="#888" fontSize={10} interval={0} angle={-20} textAnchor="end" height={50} />
                 <YAxis stroke="#888" fontSize={11} />
                 <Tooltip
                   contentStyle={{ background: "#0C0C12", border: "1px solid rgba(255,255,255,0.08)", borderRadius: 8 }}

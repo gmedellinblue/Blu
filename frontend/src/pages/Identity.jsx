@@ -25,7 +25,7 @@ export default function Identity() {
   };
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white px-6 py-8">
+    <div className="min-h-[100dvh] bg-[#050507] text-white px-4 sm:px-6 py-6 sm:py-8">
       <div className="max-w-2xl mx-auto">
         <Link to="/" className="inline-flex items-center gap-2 text-zinc-400 hover:text-white mb-6 text-sm" data-testid="back-to-chat">
           <ArrowLeft size={14} /> Volver al chat
@@ -35,7 +35,7 @@ export default function Identity() {
         <p className="text-zinc-400 mb-8 text-sm">Personaliza el nombre de tu presencia digital. La memoria, personalidad e historial se conservan.</p>
 
         <div className="flex justify-center mb-2">
-          <Orb size={220} />
+          <Orb size={typeof window !== "undefined" && window.innerWidth < 640 ? 160 : 220} />
         </div>
 
         <div className="glass rounded-2xl p-6">

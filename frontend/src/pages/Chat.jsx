@@ -6,9 +6,19 @@ import Sidebar from "@/components/Sidebar";
 import Orb from "@/components/Orb";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Send, Pencil, Check, X, Trash2 } from "lucide-react";
+import { Send, Pencil, Check, X, Trash2, Menu } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { toast } from "sonner";
+
+function useViewportOrbSize() {
+  const [size, setSize] = useState(() => (typeof window === "undefined" ? 200 : window.innerWidth < 480 ? 140 : window.innerWidth < 768 ? 170 : 220));
+  useEffect(() => {
+    const onResize = () => setSize(window.innerWidth < 480 ? 140 : window.innerWidth < 768 ? 170 : 220);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  return size;
+}
 
 export default function Chat() {
   const { user } = useAuth();
@@ -19,7 +29,16 @@ export default function Chat() {
   const [sending, setSending] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [editText, setEditText] = useState("");
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [actionsOpenId, setActionsOpenId] = useState(null);
   const scrollRef = useRef(null);
+  const orbSize = useViewportOrbSize();
+
+  // Lock body scroll only on chat
+  useEffect(() => {
+    document.body.classList.add("chat-locked");
+    return () => document.body.classList.remove("chat-locked");
+  }, []);
 
   const loadMessages = async (cid) => {
     if (!cid) { setMessages([]); return; }
@@ -54,7 +73,7 @@ export default function Chat() {
     }
   };
 
-  const startEdit = (m) => { setEditingId(m.id); setEditText(m.content); };
+  const startEdit = (m) => { setEditingId(m.id); setEditText(m.content); setActionsOpenId(null); };
   const saveEdit = async (m) => {
     await api.put(`/messages/${m.id}`, { content: editText });
     setMessages((arr) => arr.map((x) => x.id === m.id ? { ...x, content: editText, edited: true } : x));
@@ -62,6 +81,7 @@ export default function Chat() {
     toast.success("Mensaje editado");
   };
   const delMsg = async (m) => {
+    setActionsOpenId(null);
     if (!window.confirm("¿Eliminar este mensaje?")) return;
     await api.delete(`/messages/${m.id}`);
     setMessages((arr) => arr.filter((x) => x.id !== m.id));
@@ -70,36 +90,58 @@ export default function Chat() {
   const blueName = user?.blue_name || "Blue";
 
   return (
-    <div className="h-screen w-screen flex bg-[#050507] overflow-hidden">
-      <Sidebar activeId={convId} onSelect={setConvId} onNew={() => setConvId(null)} />
+    <div className="h-[100dvh] w-full flex bg-[#050507] overflow-hidden">
+      <Sidebar
+        activeId={convId}
+        onSelect={setConvId}
+        onNew={() => setConvId(null)}
+        mobileOpen={mobileOpen}
+        onMobileClose={() => setMobileOpen(false)}
+      />
 
-      <main className="relative flex-1 flex flex-col">
-        {/* Ambient emotion glow background */}
+      <main className="relative flex-1 min-w-0 flex flex-col">
+        {/* Ambient emotion glow */}
         <motion.div
           className="absolute inset-0 pointer-events-none"
           animate={{ background: `radial-gradient(60% 50% at 50% 0%, ${palette.glow}, transparent 70%)` }}
           transition={{ duration: 1.4 }}
         />
 
+        {/* Mobile top bar */}
+        <div className="md:hidden relative z-20 flex items-center justify-between px-4 pt-3 shrink-0">
+          <button
+            onClick={() => setMobileOpen(true)}
+            className="text-zinc-300 p-2 -ml-2"
+            data-testid="mobile-menu-btn"
+            aria-label="Menú"
+          >
+            <Menu size={22} />
+          </button>
+          <span className="text-xs uppercase tracking-[0.25em]" style={{ color: palette.primary }}>
+            {EMOTIONS[emotion].label}
+          </span>
+          <span className="w-9" />
+        </div>
+
         {/* Top: Orb + identity */}
-        <div className="relative z-10 flex flex-col items-center pt-6 pb-2 shrink-0">
-          <Orb size={220} />
+        <div className="relative z-10 flex flex-col items-center pt-2 sm:pt-6 pb-2 shrink-0">
+          <Orb size={orbSize} />
           <div className="text-center -mt-2">
-            <h2 className="font-['Outfit'] text-3xl font-light tracking-tight text-white" data-testid="blue-name-display">
+            <h2 className="font-['Outfit'] text-2xl sm:text-3xl font-light tracking-tight text-white" data-testid="blue-name-display">
               {blueName}
             </h2>
-            <p className="text-xs uppercase tracking-[0.3em] mt-1" style={{ color: palette.primary }} data-testid="emotion-label">
+            <p className="hidden md:block text-xs uppercase tracking-[0.3em] mt-1" style={{ color: palette.primary }} data-testid="emotion-label">
               {EMOTIONS[emotion].label}
             </p>
           </div>
         </div>
 
         {/* Messages area with mask fade */}
-        <div className="relative flex-1 min-h-0 px-4">
-          <div ref={scrollRef} className="chat-mask absolute inset-0 overflow-y-auto thin-scroll px-2 pt-12 pb-8">
+        <div className="relative flex-1 min-h-0 px-2 sm:px-4">
+          <div ref={scrollRef} className="chat-mask absolute inset-0 overflow-y-auto thin-scroll px-2 pt-10 sm:pt-12 pb-6">
             <div className="max-w-3xl mx-auto space-y-5 pb-8">
               {messages.length === 0 && !sending && (
-                <div className="text-center text-zinc-500 mt-24">
+                <div className="text-center text-zinc-500 mt-12 sm:mt-24 px-4">
                   <p className="text-sm">Empieza a hablar con {blueName}.</p>
                   <p className="text-xs mt-2 text-zinc-600">Tus conversaciones, recuerdos y emociones son solo tuyas.</p>
                 </div>
@@ -115,13 +157,13 @@ export default function Chat() {
                     className={`group flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
                     data-testid={`msg-${m.role}-${m.id}`}
                   >
-                    <div className={`max-w-[80%] ${m.role === "user" ? "ml-auto" : "mr-auto"}`}>
+                    <div className={`max-w-[88%] sm:max-w-[80%] ${m.role === "user" ? "ml-auto" : "mr-auto"}`}>
                       {m.role === "assistant" ? (
                         <div>
                           <p className="text-[11px] uppercase tracking-widest mb-1" style={{ color: EMOTIONS[m.emotion]?.primary || palette.primary }}>
                             {blueName}
                           </p>
-                          <p className="text-zinc-100 leading-relaxed whitespace-pre-wrap" style={{ textShadow: `0 0 18px ${EMOTIONS[m.emotion]?.glow || palette.glow}` }}>
+                          <p className="text-zinc-100 leading-relaxed whitespace-pre-wrap text-sm sm:text-base" style={{ textShadow: `0 0 18px ${EMOTIONS[m.emotion]?.glow || palette.glow}` }}>
                             {m.content}
                           </p>
                         </div>
@@ -132,19 +174,24 @@ export default function Chat() {
                               <Input
                                 value={editText}
                                 onChange={(e) => setEditText(e.target.value)}
-                                className="bg-transparent border-white/10 text-white"
+                                className="bg-transparent border-white/10 text-white text-sm"
                                 data-testid="msg-edit-input"
                               />
-                              <button onClick={() => saveEdit(m)} className="text-emerald-400" data-testid="msg-edit-save"><Check size={16} /></button>
-                              <button onClick={() => setEditingId(null)} className="text-zinc-400"><X size={16} /></button>
+                              <button onClick={() => saveEdit(m)} className="text-emerald-400 p-1" data-testid="msg-edit-save"><Check size={16} /></button>
+                              <button onClick={() => setEditingId(null)} className="text-zinc-400 p-1"><X size={16} /></button>
                             </div>
                           ) : (
                             <>
-                              <p className="text-zinc-100 whitespace-pre-wrap">{m.content}</p>
+                              <p
+                                onClick={() => setActionsOpenId(actionsOpenId === m.id ? null : m.id)}
+                                className="text-zinc-100 whitespace-pre-wrap text-sm sm:text-base cursor-pointer md:cursor-default"
+                              >
+                                {m.content}
+                              </p>
                               {m.edited && <span className="text-[10px] text-zinc-500 ml-2">editado</span>}
-                              <div className="absolute -left-16 top-2 hidden group-hover:flex flex-col gap-1">
-                                <button onClick={() => startEdit(m)} className="text-zinc-500 hover:text-white" data-testid={`msg-edit-${m.id}`}><Pencil size={13} /></button>
-                                <button onClick={() => delMsg(m)} className="text-zinc-500 hover:text-red-400" data-testid={`msg-delete-${m.id}`}><Trash2 size={13} /></button>
+                              <div className={`absolute right-2 -top-3 sm:-left-16 sm:top-2 sm:right-auto flex gap-1 ${actionsOpenId === m.id ? "flex" : "hidden"} md:hidden md:group-hover:flex`}>
+                                <button onClick={() => startEdit(m)} className="bg-[#1A1A22] border border-white/10 rounded-full p-1.5 text-zinc-400 hover:text-white" data-testid={`msg-edit-${m.id}`}><Pencil size={12} /></button>
+                                <button onClick={() => delMsg(m)} className="bg-[#1A1A22] border border-white/10 rounded-full p-1.5 text-zinc-400 hover:text-red-400" data-testid={`msg-delete-${m.id}`}><Trash2 size={12} /></button>
                               </div>
                             </>
                           )}
@@ -169,14 +216,14 @@ export default function Chat() {
         </div>
 
         {/* Input */}
-        <form onSubmit={send} className="relative z-10 px-4 pb-5 pt-2 shrink-0">
-          <div className="max-w-3xl mx-auto glass rounded-full px-4 py-1.5 flex items-center gap-2 emo-border-focus">
+        <form onSubmit={send} className="relative z-10 px-3 sm:px-4 pb-4 sm:pb-5 pt-2 shrink-0">
+          <div className="max-w-3xl mx-auto glass rounded-full px-3 sm:px-4 py-1.5 flex items-center gap-2 emo-border-focus">
             <Input
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder={`Habla con ${blueName}...`}
               data-testid="chat-input"
-              className="bg-transparent border-0 text-white focus-visible:ring-0 focus-visible:ring-offset-0 placeholder:text-zinc-500"
+              className="bg-transparent border-0 text-white focus-visible:ring-0 focus-visible:ring-offset-0 placeholder:text-zinc-500 text-sm sm:text-base"
               disabled={sending}
             />
             <Button
@@ -184,13 +231,13 @@ export default function Chat() {
               disabled={sending || !input.trim()}
               data-testid="chat-send-btn"
               size="icon"
-              className="rounded-full shrink-0"
+              className="rounded-full shrink-0 h-9 w-9 sm:h-10 sm:w-10"
               style={{ background: "var(--emo-primary)", color: "#050507" }}
             >
               <Send size={16} />
             </Button>
           </div>
-          <p className="text-center text-[10px] uppercase tracking-widest text-zinc-600 mt-3">
+          <p className="hidden sm:block text-center text-[10px] uppercase tracking-widest text-zinc-600 mt-3">
             Tus datos son tuyos · Memoria privada
           </p>
         </form>

@@ -29,7 +29,7 @@ export default function Admin() {
   }
 
   return (
-    <div className="min-h-screen bg-[#050507] text-white px-6 py-8">
+    <div className="min-h-[100dvh] bg-[#050507] text-white px-4 sm:px-6 py-6 sm:py-8">
       <div className="max-w-5xl mx-auto">
         <Link to="/" className="inline-flex items-center gap-2 text-zinc-400 hover:text-white mb-6 text-sm" data-testid="back-to-chat">
           <ArrowLeft size={14} /> Volver al chat
@@ -58,7 +58,7 @@ export default function Admin() {
           <h2 className="font-['Outfit'] text-xl mb-4">Usuarios</h2>
           <div className="space-y-2">
             {users.map((u) => (
-              <div key={u.id} className="flex items-center justify-between bg-white/[0.03] rounded-lg p-3" data-testid={`admin-user-${u.id}`}>
+              <div key={u.id} className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 bg-white/[0.03] rounded-lg p-3" data-testid={`admin-user-${u.id}`}>
                 <div className="min-w-0">
                   <p className="text-sm text-white truncate">{u.name} <span className="text-zinc-500">· {u.email}</span></p>
                   <p className="text-xs text-zinc-500 mt-0.5">Rol: {u.role} · Estado: {u.active ? "activo" : "inactivo"}</p>
