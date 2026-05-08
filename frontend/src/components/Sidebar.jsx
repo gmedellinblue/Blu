@@ -4,7 +4,7 @@ import { useAuth } from "@/context/AuthContext";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Plus, Trash2, Brain, BarChart3, Settings, LogOut, Search, Shield, X } from "lucide-react";
+import { Plus, Trash2, Brain, BarChart3, Settings, LogOut, Search, Shield, X, Palette } from "lucide-react";
 import { toast } from "sonner";
 
 function SidebarBody({ activeId, onSelect, onNew, onClose }) {
@@ -114,6 +114,9 @@ function SidebarBody({ activeId, onSelect, onNew, onClose }) {
         <Link to="/identity" onClick={onClose} data-testid="nav-identity-btn" className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-zinc-300 hover:bg-white/[0.04]">
           <Settings size={15} /> Identidad
         </Link>
+        <Link to="/settings/emotions" onClick={onClose} data-testid="nav-emotion-settings-btn" className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-zinc-300 hover:bg-white/[0.04]">
+          <Palette size={15} /> Colores y calibración
+        </Link>
         {user?.role === "admin" && (
           <Link to="/admin" onClick={onClose} data-testid="nav-admin-btn" className="flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-zinc-300 hover:bg-white/[0.04]">
             <Shield size={15} /> Admin
@@ -127,12 +130,10 @@ function SidebarBody({ activeId, onSelect, onNew, onClose }) {
 export default function Sidebar({ activeId, onSelect, onNew, mobileOpen, onMobileClose }) {
   return (
     <>
-      {/* Desktop persistent sidebar */}
       <aside className="hidden md:flex w-[300px] flex-col border-r border-white/5 shrink-0">
         <SidebarBody activeId={activeId} onSelect={onSelect} onNew={onNew} />
       </aside>
 
-      {/* Mobile drawer */}
       {mobileOpen && (
         <>
           <div

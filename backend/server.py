@@ -83,6 +83,15 @@ class MemoryCreate(BaseModel):
     content: str
     tags: List[str] = []
 
+class EmotionPalette(BaseModel):
+    primary: str
+    secondary: str
+
+class EmotionSettingsUpdate(BaseModel):
+    palettes: Optional[dict] = None      # {emotion_id: {primary, secondary}}
+    keywords: Optional[dict] = None      # {emotion_id: [str]}
+    sensitivity: Optional[int] = None    # 1..5
+
 # === Helpers ===
 def hash_password(p: str) -> str:
     return bcrypt.hashpw(p.encode(), bcrypt.gensalt()).decode()
@@ -120,7 +129,7 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 # === Emotion Detection (lightweight rule-based, fast & reliable) ===
-EMOTION_KEYWORDS = {
+DEFAULT_EMOTION_KEYWORDS = {
     "triste": ["triste", "deprim", "lloro", "llor", "solo", "vacío", "vacio", "perdid", "duele", "extraño", "sufro"],
     "feliz": ["feliz", "content", "alegr", "genial", "increíble", "increible", "hurra", "yay", "amazing", "maravillos"],
     "romantica": ["amor", "te quiero", "te amo", "beso", "novio", "novia", "enamorad", "cariño", "cita"],
@@ -129,15 +138,49 @@ EMOTION_KEYWORDS = {
     "tensa": ["odio", "estúpid", "estupid", "idiota", "mierda", "puto", "puta", "imbécil", "imbecil", "molest", "agresiv"],
 }
 
-def detect_emotion(text: str) -> str:
+DEFAULT_PALETTES = {
+    "neutral":    {"primary": "#00F0FF", "secondary": "#0080FF"},
+    "feliz":      {"primary": "#FFB800", "secondary": "#FF7B00"},
+    "romantica":  {"primary": "#FF80A6", "secondary": "#FF2A5F"},
+    "triste":     {"primary": "#4070FF", "secondary": "#0033CC"},
+    "filosofica": {"primary": "#B026FF", "secondary": "#8A2BE2"},
+    "tecnica":    {"primary": "#E0FFFF", "secondary": "#00FFFF"},
+    "tensa":      {"primary": "#FF1A1A", "secondary": "#CC0000"},
+}
+
+
+async def get_user_emotion_settings(user_id: str) -> dict:
+    """Return effective settings (defaults merged with user overrides)."""
+    doc = await db.emotion_settings.find_one({"user_id": user_id}, {"_id": 0}) or {}
+    palettes = {**DEFAULT_PALETTES}
+    for emo, p in (doc.get("palettes") or {}).items():
+        if emo in palettes and isinstance(p, dict):
+            palettes[emo] = {
+                "primary": p.get("primary", palettes[emo]["primary"]),
+                "secondary": p.get("secondary", palettes[emo]["secondary"]),
+            }
+    keywords = {emo: list(DEFAULT_EMOTION_KEYWORDS.get(emo, [])) for emo in DEFAULT_EMOTION_KEYWORDS}
+    for emo, kws in (doc.get("keywords") or {}).items():
+        if emo in keywords and isinstance(kws, list):
+            keywords[emo] = [str(k).lower().strip() for k in kws if str(k).strip()]
+    sensitivity = int(doc.get("sensitivity", 1))
+    if sensitivity < 1:
+        sensitivity = 1
+    if sensitivity > 5:
+        sensitivity = 5
+    return {"palettes": palettes, "keywords": keywords, "sensitivity": sensitivity}
+
+
+def detect_emotion(text: str, keywords: dict | None = None, sensitivity: int = 1) -> str:
     t = text.lower()
+    kw_map = keywords or DEFAULT_EMOTION_KEYWORDS
     scores = {e: 0 for e in EMOTIONS}
-    for emo, kws in EMOTION_KEYWORDS.items():
+    for emo, kws in kw_map.items():
         for kw in kws:
-            if kw in t:
+            if kw and kw in t:
                 scores[emo] += 1
     best = max(scores, key=scores.get)
-    return best if scores[best] > 0 else "neutral"
+    return best if scores[best] >= max(1, sensitivity) else "neutral"
 
 # === Memory recall (keyword overlap - simple, works well per-user) ===
 def tokenize(text: str) -> set:
@@ -241,6 +284,63 @@ async def update_identity(payload: IdentityUpdate, user: dict = Depends(get_curr
     await db.users.update_one({"id": user["id"]}, {"$set": {"blue_name": payload.blue_name}})
     return {"ok": True, "blue_name": payload.blue_name}
 
+# === Routes: Emotion Settings ===
+@api_router.get("/settings/emotions")
+async def get_emotion_settings(user: dict = Depends(get_current_user)):
+    """Return effective emotion settings for the current user (defaults + user overrides)."""
+    settings = await get_user_emotion_settings(user["id"])
+    return {
+        "palettes": settings["palettes"],
+        "keywords": settings["keywords"],
+        "sensitivity": settings["sensitivity"],
+        "defaults": {
+            "palettes": DEFAULT_PALETTES,
+            "keywords": DEFAULT_EMOTION_KEYWORDS,
+            "sensitivity": 1,
+        },
+    }
+
+@api_router.put("/settings/emotions")
+async def update_emotion_settings(payload: EmotionSettingsUpdate, user: dict = Depends(get_current_user)):
+    update: dict = {}
+    if payload.palettes is not None:
+        cleaned = {}
+        for emo in EMOTIONS:
+            p = payload.palettes.get(emo)
+            if isinstance(p, dict) and p.get("primary") and p.get("secondary"):
+                cleaned[emo] = {"primary": str(p["primary"])[:9], "secondary": str(p["secondary"])[:9]}
+        update["palettes"] = cleaned
+    if payload.keywords is not None:
+        cleaned_kw = {}
+        for emo in EMOTIONS:
+            kws = payload.keywords.get(emo)
+            if isinstance(kws, list):
+                cleaned_kw[emo] = [str(k).lower().strip() for k in kws if str(k).strip()][:30]
+        update["keywords"] = cleaned_kw
+    if payload.sensitivity is not None:
+        s = int(payload.sensitivity)
+        update["sensitivity"] = max(1, min(5, s))
+    update["updated_at"] = now_iso()
+
+    await db.emotion_settings.update_one(
+        {"user_id": user["id"]},
+        {"$set": update, "$setOnInsert": {"user_id": user["id"], "created_at": now_iso()}},
+        upsert=True,
+    )
+    return await get_user_emotion_settings(user["id"])
+
+@api_router.post("/settings/emotions/reset")
+async def reset_emotion_settings(user: dict = Depends(get_current_user)):
+    await db.emotion_settings.delete_one({"user_id": user["id"]})
+    return await get_user_emotion_settings(user["id"])
+
+@api_router.post("/settings/emotions/preview")
+async def preview_emotion_detection(payload: ChatRequest, user: dict = Depends(get_current_user)):
+    """Run emotion detection with current settings on a sample text (no message stored)."""
+    settings = await get_user_emotion_settings(user["id"])
+    emotion = detect_emotion(payload.message, settings["keywords"], settings["sensitivity"])
+    return {"emotion": emotion, "palette": settings["palettes"][emotion]}
+
 # === Routes: Conversations ===
 @api_router.get("/conversations")
 async def list_conversations(user: dict = Depends(get_current_user)):
@@ -314,8 +414,9 @@ async def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
 
     cid = conv["id"]
 
-    # Detect emotion
-    emotion = detect_emotion(payload.message)
+    # Detect emotion (using user's customized keywords + sensitivity)
+    settings = await get_user_emotion_settings(user_id)
+    emotion = detect_emotion(payload.message, settings["keywords"], settings["sensitivity"])
 
     # Hostility tracking
     hostility_streak = 0

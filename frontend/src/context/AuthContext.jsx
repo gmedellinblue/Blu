@@ -20,6 +20,7 @@ export function AuthProvider({ children }) {
     const { data } = await api.post("/auth/login", { email, password });
     localStorage.setItem("blue_token", data.token);
     setUser(data.user);
+    window.dispatchEvent(new Event("blue:auth-changed"));
     return data.user;
   };
 
@@ -27,6 +28,7 @@ export function AuthProvider({ children }) {
     const { data } = await api.post("/auth/register", { email, password, name });
     localStorage.setItem("blue_token", data.token);
     setUser(data.user);
+    window.dispatchEvent(new Event("blue:auth-changed"));
     return data.user;
   };
 

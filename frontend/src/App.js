@@ -9,6 +9,7 @@ import Memory from "@/pages/Memory";
 import Analytics from "@/pages/Analytics";
 import Identity from "@/pages/Identity";
 import Admin from "@/pages/Admin";
+import EmotionSettings from "@/pages/EmotionSettings";
 
 function Protected({ children }) {
   const { user, loading } = useAuth();
@@ -36,6 +37,7 @@ export default function App() {
             <Route path="/memory" element={<Protected><Memory /></Protected>} />
             <Route path="/analytics" element={<Protected><Analytics /></Protected>} />
             <Route path="/identity" element={<Protected><Identity /></Protected>} />
+            <Route path="/settings/emotions" element={<Protected><EmotionSettings /></Protected>} />
             <Route path="/admin" element={<Protected><Admin /></Protected>} />
           </Routes>
         </EmotionProvider>
