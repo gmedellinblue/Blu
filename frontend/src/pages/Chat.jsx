@@ -22,7 +22,7 @@ function useViewportOrbSize() {
 
 export default function Chat() {
   const { user } = useAuth();
-  const { emotion, setEmotion, palette, emotionsMap } = useEmotion();
+  const { emotion, setEmotion, palette, emotionsMap, refreshFromServer } = useEmotion();
   const [convId, setConvId] = useState(null);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
@@ -64,6 +64,13 @@ export default function Chat() {
     try {
       const { data } = await api.post("/chat", { conversation_id: convId, message: txt });
       setConvId(data.conversation_id);
+      if (data.learned_emotion) {
+        await refreshFromServer();
+        toast.success(`Blue aprendió una nueva emoción: ${data.learned_emotion.label}`, {
+          description: "Calibrada y guardada en tu paleta personal.",
+          duration: 5000,
+        });
+      }
       setEmotion(data.emotion);
       setMessages((m) => [...m, data.user_message, data.assistant_message]);
     } catch (err) {

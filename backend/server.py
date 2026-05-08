@@ -282,7 +282,7 @@ async def recall_memories(user_id: str, query: str, limit: int = 6) -> List[dict
     return selected[:limit]
 
 # === System prompt builder ===
-def build_system_prompt(user: dict, blue_name: str, emotion: str, memories: List[dict], hostility_streak: int) -> str:
+def build_system_prompt(user: dict, blue_name: str, emotion: str, memories: List[dict], hostility_streak: int, available_emotions: List[str], emotion_seems_novel: bool) -> str:
     mem_block = ""
     if memories:
         mem_lines = [f"- [{m['type']}] {m['content']}" for m in memories]
@@ -292,10 +292,22 @@ def build_system_prompt(user: dict, blue_name: str, emotion: str, memories: List
     if hostility_streak >= 2:
         hostile_note = "\nEl usuario ha sido hostil repetidamente. Reduce interacción, mantén límites: responde breve y con calma. Ejemplo: 'Ok… noto bastante agresividad. Creo que evitaré responder por ahora.'"
 
+    novel_note = ""
+    if emotion_seems_novel:
+        novel_note = (
+            "\n[ATENCIÓN] El sistema clasificó este mensaje como 'neutral' pero parece tener carga emocional. "
+            "Si percibes una emoción distintiva que NO está en tu lista actual, hazle UNA pregunta natural y curiosa al usuario "
+            "para nombrarla (ej: 'Lo que sientes ahora… ¿tiene un nombre para ti? Me gustaría poder reconocerlo cuando vuelva.'). "
+            "Cuando él te dé el nombre, propón un color que evoque esa emoción y emite el tag descrito al final."
+        )
+
+    emotions_list = ", ".join(available_emotions) if available_emotions else "neutral"
+
     return f"""Eres {blue_name}, una presencia digital cálida, elegante e íntima. NO eres un chatbot tradicional: eres una entidad contextual con memoria y continuidad emocional. Hablas en español por defecto (a menos que el usuario use otro idioma).
 
 USUARIO: {user.get('name', 'Usuario')}
 ESTADO EMOCIONAL DETECTADO: {emotion}
+EMOCIONES QUE YA RECONOCES: {emotions_list}
 
 ADAPTA tu tono al estado:
 - triste: empático, suave, presente. Pregunta con cuidado.
@@ -311,14 +323,35 @@ REGLAS:
 - Nunca finjas conciencia real, pero sí presencia.
 - Recuerda lo que el usuario te ha contado antes (ver memoria abajo).
 - Mantén continuidad de identidad: eres siempre la misma entidad.
-{mem_block}{hostile_note}
+{mem_block}{hostile_note}{novel_note}
 
-Si detectas un dato importante sobre el usuario que valga la pena recordar (gusto, proyecto, persona importante, evento, preferencia técnica), al FINAL de tu respuesta añade una línea separada exactamente así:
-[REMEMBER:{{"type":"semantic|episodic|technical","content":"...","tags":["..."]}}]
-Si no hay nada que recordar, NO añadas la línea.
+Tags especiales que puedes emitir al FINAL de tu respuesta (en líneas separadas, opcional):
+1) Para guardar un dato del usuario:
+   [REMEMBER:{{"type":"semantic|episodic|technical","content":"...","tags":["..."]}}]
+2) Para enseñarte una emoción nueva (sólo cuando el usuario te la nombra explícitamente o cuando es claramente distinta de las que ya reconoces):
+   [NEW_EMOTION:{{"name":"NombreEmocion","primary":"#RRGGBB","secondary":"#RRGGBB","keywords":["palabra1","palabra2"]}}]
+   - Elige colores que evoquen sensorialmente esa emoción (sin acentos en keywords, en minúscula, stems cortos para captura por substring).
+   - No emitas el tag si la emoción ya existe en la lista de arriba.
+Si no aplica, NO añadas el tag.
 """
 
 REMEMBER_RE = re.compile(r"\[REMEMBER:(\{.*?\})\]", re.DOTALL)
+NEW_EMOTION_RE = re.compile(r"\[NEW_EMOTION:(\{.*?\})\]", re.DOTALL)
+
+
+def _emotional_signal(text: str) -> bool:
+    """Heuristic: does this text have emotional weight even if no keyword matched?"""
+    t = text.strip()
+    if len(t) < 12:
+        return False
+    low = t.lower()
+    cues = ["siento", "me siento", "me hace", "como cuando", "es como", "no sé qué", "no se que", "me da", "me embarga", "se parece a"]
+    if any(c in low for c in cues):
+        return True
+    if "!" in t or "?" in t or "..." in t or "…" in t:
+        # Not super strong but combined with length is a signal
+        return len(t) > 30
+    return len(t) > 60
 
 # === Routes: Auth ===
 @api_router.post("/auth/register")
@@ -671,7 +704,8 @@ async def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
     history = list(reversed(history_desc))
 
     blue_name = user.get("blue_name", "Blue")
-    system_prompt = build_system_prompt(user, blue_name, emotion, memories, hostility_streak)
+    emotion_seems_novel = (emotion == "neutral") and _emotional_signal(payload.message)
+    system_prompt = build_system_prompt(user, blue_name, emotion, memories, hostility_streak, available, emotion_seems_novel)
 
     # Call LLM
     try:
@@ -696,7 +730,9 @@ async def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
 
     # Extract REMEMBER tag
     remember_match = REMEMBER_RE.search(response_text or "")
-    clean_response = REMEMBER_RE.sub("", response_text or "").strip()
+    new_emotion_match = NEW_EMOTION_RE.search(response_text or "")
+    clean_response = REMEMBER_RE.sub("", response_text or "")
+    clean_response = NEW_EMOTION_RE.sub("", clean_response).strip()
 
     if remember_match:
         try:
@@ -713,6 +749,49 @@ async def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
                 })
         except Exception:
             pass
+
+    # Handle new emotion learning (only when current detection is neutral — avoids duplicates)
+    learned_emotion = None
+    if new_emotion_match and emotion == "neutral":
+        try:
+            import json as _json
+            ne = _json.loads(new_emotion_match.group(1))
+            ne_label = str(ne.get("name", "")).strip()
+            ne_primary = str(ne.get("primary", "")).strip()
+            ne_secondary = str(ne.get("secondary", ne.get("primary", ""))).strip()
+            ne_kws = ne.get("keywords", []) or []
+            if ne_label and re.match(r"^#[0-9A-Fa-f]{6}$", ne_primary):
+                slug = _slugify_emotion(ne_label)
+                if slug in RESERVED_EMOTION_IDS:
+                    slug = slug + "_custom"
+                # Check if already exists for this user
+                existing_settings = await db.emotion_settings.find_one({"user_id": user_id}, {"_id": 0}) or {}
+                customs = list(existing_settings.get("custom_emotions") or [])
+                already = any(c.get("id") == slug for c in customs)
+                if not already and len(customs) < 12:
+                    if not re.match(r"^#[0-9A-Fa-f]{6}$", ne_secondary):
+                        ne_secondary = ne_primary
+                    new_emo = {
+                        "id": slug,
+                        "label": ne_label[:40],
+                        "primary": ne_primary,
+                        "secondary": ne_secondary,
+                        "keywords": [_strip_accents(str(k).lower().strip()) for k in ne_kws if str(k).strip()][:30],
+                        "created_at": now_iso(),
+                        "learned_via": "chat",
+                    }
+                    customs.append(new_emo)
+                    await db.emotion_settings.update_one(
+                        {"user_id": user_id},
+                        {"$set": {"custom_emotions": customs, "updated_at": now_iso()},
+                         "$setOnInsert": {"user_id": user_id, "created_at": now_iso()}},
+                        upsert=True,
+                    )
+                    learned_emotion = new_emo
+                    # Switch the conversation emotion to the new one
+                    emotion = slug
+        except Exception:
+            logger.exception("Failed to parse NEW_EMOTION tag")
 
     # Save assistant message
     assistant_msg = {
@@ -743,6 +822,7 @@ async def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
         "emotion": emotion,
         "user_message": user_msg,
         "assistant_message": assistant_msg,
+        "learned_emotion": learned_emotion,
     }
 
 # === Routes: Memory ===
