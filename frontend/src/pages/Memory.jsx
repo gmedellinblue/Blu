@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,6 +12,8 @@ const TYPES = ["semantic", "episodic", "technical"];
 const TYPE_LABEL = { semantic: "Semántica", episodic: "Episódica", technical: "Técnica" };
 
 export default function Memory() {
+  const { user } = useAuth();
+  const blueName = user?.blue_name || "Blue";
   const [items, setItems] = useState([]);
   const [type, setType] = useState("semantic");
   const [content, setContent] = useState("");
@@ -49,7 +52,7 @@ export default function Memory() {
         </Link>
 
         <h1 className="font-['Outfit'] text-4xl font-light tracking-tighter mb-2">Memoria</h1>
-        <p className="text-zinc-400 mb-8 text-sm">Lo que Blue recuerda sobre ti. Solo tú puedes verlo y eliminarlo.</p>
+        <p className="text-zinc-400 mb-8 text-sm">Lo que {blueName} recuerda sobre ti. Solo tú puedes verlo y eliminarlo.</p>
 
         <div className="glass rounded-2xl p-5 mb-8">
           <h2 className="font-['Outfit'] text-xl mb-4">Añadir recuerdo</h2>

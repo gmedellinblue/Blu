@@ -66,7 +66,7 @@ export default function Chat() {
       setConvId(data.conversation_id);
       if (data.learned_emotion) {
         await refreshFromServer();
-        toast.success(`Blue aprendió una nueva emoción: ${data.learned_emotion.label}`, {
+        toast.success(`${blueName} aprendió una nueva emoción: ${data.learned_emotion.label}`, {
           description: "Calibrada y guardada en tu paleta personal.",
           duration: 5000,
         });

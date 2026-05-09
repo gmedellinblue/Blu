@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
 import { useEmotion } from "@/context/EmotionContext";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -24,6 +25,8 @@ const SENS_LABEL = {
 };
 
 export default function EmotionSettings() {
+  const { user } = useAuth();
+  const blueName = user?.blue_name || "Blue";
   const { setEmotion, refreshFromServer } = useEmotion();
   const [palettes, setPalettes] = useState(null);
   const [keywords, setKeywords] = useState(null);
@@ -180,7 +183,7 @@ export default function EmotionSettings() {
         </div>
 
         <h1 className="font-['Outfit'] text-3xl sm:text-4xl font-light tracking-tighter mb-2">Configuración de emociones</h1>
-        <p className="text-zinc-400 mb-8 text-sm">Personaliza el color de cada emoción, calibra cuándo Blue debe reaccionar y crea tus propias emociones.</p>
+        <p className="text-zinc-400 mb-8 text-sm">Personaliza el color de cada emoción, calibra cuándo {blueName} debe reaccionar y crea tus propias emociones.</p>
 
         {/* Live preview */}
         <div className="glass rounded-2xl p-5 mb-6 grid grid-cols-1 md:grid-cols-[auto_1fr] gap-6 items-center">
@@ -397,7 +400,7 @@ export default function EmotionSettings() {
             <div>
               <Label className="text-zinc-300 text-sm">Palabras clave de calibración</Label>
               <p className="text-xs text-zinc-500 mt-1 mb-3">
-                Cuando el mensaje contiene estas palabras, Blue activa esta emoción.
+                Cuando el mensaje contiene estas palabras, {blueName} activa esta emoción.
               </p>
 
               <div className="flex flex-wrap gap-2 mb-3" data-testid={`keywords-${activeEmo}`}>
