@@ -31,10 +31,12 @@ export default function Chat() {
   const [editText, setEditText] = useState("");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [actionsOpenId, setActionsOpenId] = useState(null);
-  const [attachment, setAttachment] = useState(null); // { dataUrl, base64, mime, name }
+  const [attachments, setAttachments] = useState([]); // [{ dataUrl, base64, mime, name }]
   const scrollRef = useRef(null);
   const fileInputRef = useRef(null);
   const orbSize = useViewportOrbSize();
+
+  const MAX_IMAGES = 4;
 
   // Lock body scroll only on chat
   useEffect(() => {
@@ -62,13 +64,12 @@ export default function Chat() {
 
   const send = async (e) => {
     e?.preventDefault();
-    if ((!input.trim() && !attachment) || sending) return;
-    const txt = input.trim() || (attachment ? "(imagen adjunta)" : "");
-    const att = attachment;
+    if ((!input.trim() && attachments.length === 0) || sending) return;
+    const txt = input.trim() || (attachments.length ? "(imagen adjunta)" : "");
+    const atts = attachments;
     setInput("");
-    setAttachment(null);
+    setAttachments([]);
     if (fileInputRef.current) fileInputRef.current.value = "";
-    // Optimistic: show user message immediately
     const tempId = `temp-${Date.now()}`;
     const optimisticMsg = {
       id: tempId,
@@ -77,17 +78,15 @@ export default function Chat() {
       content: txt,
       emotion: emotion,
       created_at: new Date().toISOString(),
-      image_base64: att?.base64,
-      image_mime: att?.mime,
+      images: atts.map((a) => ({ base64: a.base64, mime: a.mime })),
       _pending: true,
     };
     setMessages((m) => [...m, optimisticMsg]);
     setSending(true);
     try {
       const body = { conversation_id: convId, message: txt };
-      if (att) {
-        body.image_base64 = att.base64;
-        body.image_mime = att.mime;
+      if (atts.length) {
+        body.images = atts.map((a) => ({ base64: a.base64, mime: a.mime }));
       }
       const { data } = await api.post("/chat", body);
       setConvId(data.conversation_id);
@@ -99,7 +98,6 @@ export default function Chat() {
         });
       }
       setEmotion(data.emotion);
-      // Replace optimistic with real messages
       setMessages((m) => m.filter((x) => x.id !== tempId).concat([data.user_message, data.assistant_message]));
     } catch (err) {
       setMessages((m) => m.filter((x) => x.id !== tempId));
@@ -110,23 +108,38 @@ export default function Chat() {
   };
 
   const onFilePicked = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-      toast.error("Solo JPG, PNG o WEBP");
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    const remaining = MAX_IMAGES - attachments.length;
+    if (remaining <= 0) {
+      toast.error(`Máximo ${MAX_IMAGES} imágenes`);
       return;
     }
-    if (file.size > 4 * 1024 * 1024) {
-      toast.error("Imagen demasiado grande (máx 4MB)");
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = reader.result;
+    const accepted = files.slice(0, remaining);
+    const newOnes = [];
+    for (const file of accepted) {
+      if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+        toast.error(`${file.name}: solo JPG, PNG o WEBP`); continue;
+      }
+      if (file.size > 4 * 1024 * 1024) {
+        toast.error(`${file.name}: máx 4MB`); continue;
+      }
+      // Read as base64
+      const dataUrl = await new Promise((res, rej) => {
+        const r = new FileReader();
+        r.onload = () => res(r.result);
+        r.onerror = rej;
+        r.readAsDataURL(file);
+      });
       const base64 = String(dataUrl).split(",")[1] || "";
-      setAttachment({ dataUrl, base64, mime: file.type, name: file.name });
-    };
-    reader.readAsDataURL(file);
+      newOnes.push({ dataUrl, base64, mime: file.type, name: file.name });
+    }
+    if (newOnes.length) setAttachments((arr) => [...arr, ...newOnes]);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  };
+
+  const removeAttachment = (idx) => {
+    setAttachments((arr) => arr.filter((_, i) => i !== idx));
   };
 
   const startEdit = (m) => { setEditingId(m.id); setEditText(m.content); setActionsOpenId(null); };
@@ -225,14 +238,31 @@ export default function Chat() {
                         </div>
                       ) : (
                         <div className={`glass rounded-2xl px-4 py-2.5 relative ${m._pending ? "opacity-60" : ""}`}>
-                          {(m.image_base64 && m.image_mime) && (
-                            <img
-                              src={`data:${m.image_mime};base64,${m.image_base64}`}
-                              alt=""
-                              className="rounded-lg max-w-full max-h-72 mb-2 object-cover"
-                              data-testid={`msg-image-${m.id}`}
-                            />
-                          )}
+                          {(() => {
+                            const imgs = m.images && m.images.length
+                              ? m.images
+                              : (m.image_base64 && m.image_mime
+                                  ? [{ base64: m.image_base64, mime: m.image_mime }]
+                                  : []);
+                            if (!imgs.length) return null;
+                            const cls = imgs.length === 1
+                              ? "grid-cols-1"
+                              : imgs.length === 2 ? "grid-cols-2"
+                              : "grid-cols-2 sm:grid-cols-3";
+                            return (
+                              <div className={`grid ${cls} gap-1.5 mb-2`}>
+                                {imgs.map((im, i) => (
+                                  <img
+                                    key={i}
+                                    src={`data:${im.mime};base64,${im.base64}`}
+                                    alt=""
+                                    className="rounded-lg w-full max-h-64 object-cover"
+                                    data-testid={`msg-image-${m.id}-${i}`}
+                                  />
+                                ))}
+                              </div>
+                            );
+                          })()}
                           {editingId === m.id ? (
                             <div className="flex items-center gap-2">
                               <Input
@@ -281,13 +311,35 @@ export default function Chat() {
 
         {/* Input */}
         <form onSubmit={send} className="relative z-10 px-3 sm:px-4 pb-14 sm:pb-5 pt-2 shrink-0">
-          {attachment && (
-            <div className="max-w-3xl mx-auto mb-2 flex items-center gap-2 glass rounded-2xl p-2" data-testid="attachment-preview">
-              <img src={attachment.dataUrl} alt="" className="w-12 h-12 rounded-lg object-cover" />
-              <span className="text-xs text-zinc-300 truncate flex-1">{attachment.name}</span>
-              <button type="button" onClick={() => setAttachment(null)} className="text-zinc-400 hover:text-red-400 p-1" data-testid="attachment-remove-btn">
-                <X size={16} />
-              </button>
+          {attachments.length > 0 && (
+            <div className="max-w-3xl mx-auto mb-2 glass rounded-2xl p-2" data-testid="attachments-preview">
+              <div className="flex flex-wrap gap-2">
+                {attachments.map((a, i) => (
+                  <div key={i} className="relative w-16 h-16 shrink-0">
+                    <img src={a.dataUrl} alt="" className="w-full h-full rounded-lg object-cover" />
+                    <button
+                      type="button"
+                      onClick={() => removeAttachment(i)}
+                      className="absolute -top-1 -right-1 bg-[#1A1A22] border border-white/10 rounded-full p-0.5 text-zinc-300 hover:text-red-400"
+                      data-testid={`attachment-remove-${i}`}
+                      aria-label="Quitar"
+                    >
+                      <X size={11} />
+                    </button>
+                  </div>
+                ))}
+                {attachments.length < MAX_IMAGES && (
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="w-16 h-16 rounded-lg border border-dashed border-white/15 text-zinc-500 hover:text-white hover:border-white/30 flex items-center justify-center"
+                    data-testid="attachment-add-more-btn"
+                  >
+                    <ImageIcon size={18} />
+                  </button>
+                )}
+              </div>
+              <p className="text-[10px] text-zinc-500 mt-1.5 ml-1">{attachments.length}/{MAX_IMAGES} imágenes</p>
             </div>
           )}
           <div className="max-w-3xl mx-auto glass rounded-full px-3 sm:px-4 py-1.5 flex items-center gap-2 emo-border-focus">
@@ -295,6 +347,7 @@ export default function Chat() {
               ref={fileInputRef}
               type="file"
               accept="image/jpeg,image/png,image/webp"
+              multiple
               onChange={onFilePicked}
               className="hidden"
               data-testid="chat-file-input"
@@ -302,8 +355,8 @@ export default function Chat() {
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              disabled={sending}
-              className="text-zinc-400 hover:text-white p-1.5 shrink-0"
+              disabled={sending || attachments.length >= MAX_IMAGES}
+              className="text-zinc-400 hover:text-white p-1.5 shrink-0 disabled:opacity-40"
               data-testid="chat-attach-btn"
               aria-label="Adjuntar imagen"
             >
@@ -312,14 +365,14 @@ export default function Chat() {
             <Input
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder={attachment ? "Describe o pregunta sobre la imagen..." : `Habla con ${blueName}...`}
+              placeholder={attachments.length ? "Describe o pregunta sobre las imágenes..." : `Habla con ${blueName}...`}
               data-testid="chat-input"
               className="bg-transparent border-0 text-white focus-visible:ring-0 focus-visible:ring-offset-0 placeholder:text-zinc-500 text-sm sm:text-base"
               disabled={sending}
             />
             <Button
               type="submit"
-              disabled={sending || (!input.trim() && !attachment)}
+              disabled={sending || (!input.trim() && attachments.length === 0)}
               data-testid="chat-send-btn"
               size="icon"
               className="rounded-full shrink-0 h-9 w-9 sm:h-10 sm:w-10"

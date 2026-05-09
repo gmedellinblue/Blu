@@ -68,8 +68,9 @@ class UserOut(BaseModel):
 class ChatRequest(BaseModel):
     conversation_id: Optional[str] = None
     message: str
-    image_base64: Optional[str] = None    # raw base64 (no data:URI prefix). JPEG/PNG/WEBP only.
-    image_mime: Optional[str] = None      # e.g. "image/jpeg"
+    image_base64: Optional[str] = None    # backward-compat single image
+    image_mime: Optional[str] = None
+    images: Optional[List[dict]] = None   # [{base64, mime}, ...] — preferred multi-image
 
 class ConversationCreate(BaseModel):
     title: Optional[str] = "Nueva conversación"
@@ -725,15 +726,29 @@ async def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
         ).sort("created_at", -1).limit(3).to_list(3)
         hostility_streak = 1 + sum(1 for r in recent if r.get("emotion") == "tensa")
 
-    # Validate image (if any) — only JPEG/PNG/WEBP up to ~6MB base64
-    has_image = bool(payload.image_base64 and payload.image_mime)
-    if has_image:
-        if payload.image_mime not in ("image/jpeg", "image/png", "image/webp"):
-            raise HTTPException(400, "Formato no soportado. Usa JPG, PNG o WEBP.")
-        if len(payload.image_base64) > 6 * 1024 * 1024:
-            raise HTTPException(400, "Imagen demasiado grande. Máx 4MB aprox.")
+    # Validate images (multi or single, backward compat). Only JPEG/PNG/WEBP, max 4 imgs, ~6MB each base64
+    images_in: list[dict] = []
+    if payload.images:
+        images_in = list(payload.images)
+    elif payload.image_base64 and payload.image_mime:
+        images_in = [{"base64": payload.image_base64, "mime": payload.image_mime}]
 
-    # Save user message (incluye imagen si la hay)
+    if len(images_in) > 4:
+        raise HTTPException(400, "Máximo 4 imágenes por mensaje")
+    cleaned_images: list[dict] = []
+    for img in images_in:
+        b64 = (img or {}).get("base64") or ""
+        mime = (img or {}).get("mime") or ""
+        if not b64 or not mime:
+            continue
+        if mime not in ("image/jpeg", "image/png", "image/webp"):
+            raise HTTPException(400, "Formato no soportado. Usa JPG, PNG o WEBP.")
+        if len(b64) > 6 * 1024 * 1024:
+            raise HTTPException(400, "Imagen demasiado grande. Máx 4MB aprox por imagen.")
+        cleaned_images.append({"base64": b64, "mime": mime})
+    has_image = len(cleaned_images) > 0
+
+    # Save user message (incluye imágenes si las hay)
     user_msg_id = str(uuid.uuid4())
     user_msg = {
         "id": user_msg_id, "conversation_id": cid, "user_id": user_id,
@@ -741,8 +756,10 @@ async def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
         "created_at": now_iso(),
     }
     if has_image:
-        user_msg["image_base64"] = payload.image_base64
-        user_msg["image_mime"] = payload.image_mime
+        user_msg["images"] = cleaned_images
+        # backward compat: keep first image in legacy fields too
+        user_msg["image_base64"] = cleaned_images[0]["base64"]
+        user_msg["image_mime"] = cleaned_images[0]["mime"]
     await db.messages.insert_one(dict(user_msg))
 
     # Recall memory
@@ -777,13 +794,13 @@ async def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
         for m in history[:-1]:  # exclude the just-added user message
             who = "Usuario" if m["role"] == "user" else blue_name
             ctx_lines.append(f"{who}: {m['content']}")
-        ctx_lines.append(f"Usuario: {payload.message}" + (" [adjuntó una imagen]" if has_image else ""))
+        ctx_lines.append(f"Usuario: {payload.message}" + (f" [adjuntó {len(cleaned_images)} imagen{'es' if len(cleaned_images) > 1 else ''}]" if has_image else ""))
         composed = "\n".join(ctx_lines)
 
         if has_image:
             user_message_obj = UserMessage(
                 text=composed,
-                file_contents=[ImageContent(image_base64=payload.image_base64)],
+                file_contents=[ImageContent(image_base64=im["base64"]) for im in cleaned_images],
             )
         else:
             user_message_obj = UserMessage(text=composed)
