@@ -21,7 +21,7 @@ function useViewportOrbSize() {
 }
 
 export default function Chat() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const { emotion, setEmotion, palette, emotionsMap, refreshFromServer } = useEmotion();
   const [convId, setConvId] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -37,7 +37,10 @@ export default function Chat() {
   // Lock body scroll only on chat
   useEffect(() => {
     document.body.classList.add("chat-locked");
+    // Refresh user on each visit to chat — ensures latest blue_name is shown
+    refreshUser?.();
     return () => document.body.classList.remove("chat-locked");
+    // eslint-disable-next-line
   }, []);
 
   const loadMessages = async (cid) => {
@@ -60,6 +63,18 @@ export default function Chat() {
     if (!input.trim() || sending) return;
     const txt = input;
     setInput("");
+    // Optimistic: show user message immediately
+    const tempId = `temp-${Date.now()}`;
+    const optimisticMsg = {
+      id: tempId,
+      conversation_id: convId || "",
+      role: "user",
+      content: txt,
+      emotion: emotion,
+      created_at: new Date().toISOString(),
+      _pending: true,
+    };
+    setMessages((m) => [...m, optimisticMsg]);
     setSending(true);
     try {
       const { data } = await api.post("/chat", { conversation_id: convId, message: txt });
@@ -72,8 +87,11 @@ export default function Chat() {
         });
       }
       setEmotion(data.emotion);
-      setMessages((m) => [...m, data.user_message, data.assistant_message]);
+      // Replace optimistic with real messages
+      setMessages((m) => m.filter((x) => x.id !== tempId).concat([data.user_message, data.assistant_message]));
     } catch (err) {
+      // Remove optimistic on error
+      setMessages((m) => m.filter((x) => x.id !== tempId));
       toast.error(err?.response?.data?.detail || "Error al enviar");
     } finally {
       setSending(false);
@@ -175,7 +193,7 @@ export default function Chat() {
                           </p>
                         </div>
                       ) : (
-                        <div className="glass rounded-2xl px-4 py-2.5 relative">
+                        <div className={`glass rounded-2xl px-4 py-2.5 relative ${m._pending ? "opacity-60" : ""}`}>
                           {editingId === m.id ? (
                             <div className="flex items-center gap-2">
                               <Input

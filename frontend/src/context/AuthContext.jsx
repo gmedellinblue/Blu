@@ -40,14 +40,21 @@ export function AuthProvider({ children }) {
 
   const updateBlueName = async (blue_name) => {
     await api.put("/auth/identity", { blue_name });
-    // Re-fetch from server to guarantee state is fully in sync
     const { data } = await api.get("/auth/me");
     setUser(data);
     return data;
   };
 
+  const refreshUser = async () => {
+    try {
+      const { data } = await api.get("/auth/me");
+      setUser(data);
+      return data;
+    } catch { return null; }
+  };
+
   return (
-    <AuthCtx.Provider value={{ user, loading, login, register, logout, updateBlueName, setUser }}>
+    <AuthCtx.Provider value={{ user, loading, login, register, logout, updateBlueName, refreshUser, setUser }}>
       {children}
     </AuthCtx.Provider>
   );
