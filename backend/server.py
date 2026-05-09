@@ -281,8 +281,44 @@ async def recall_memories(user_id: str, query: str, limit: int = 6) -> List[dict
 
     return selected[:limit]
 
+async def _get_known_topics(user_id: str) -> list[str]:
+    """Return tags of semantic memories — represents what Blue already 'knows' about the user."""
+    cursor = db.memories.find(
+        {"user_id": user_id, "type": "semantic"},
+        {"_id": 0, "tags": 1, "content": 1},
+    ).limit(200)
+    items = await cursor.to_list(200)
+    tags = set()
+    for m in items:
+        for t in (m.get("tags") or []):
+            if isinstance(t, str) and t.strip():
+                tags.add(t.lower().strip())
+    return sorted(tags)
+
+
+def _curiosity_block(known_topics: list[str], turn_index: int) -> str:
+    catalog = [
+        "color favorito", "comida favorita", "lugar especial", "ciudad/país soñado",
+        "música/género/artista", "película/serie/libro favorito", "hobby o pasión",
+        "mascota o animal favorito", "estación del año preferida", "bebida favorita",
+        "olor que te gusta", "recuerdo de infancia bonito", "persona importante",
+        "rutina mañanera", "qué te calma", "qué te emociona", "deporte o actividad física",
+        "comida que detestas", "lugar donde te sientes en paz", "talento secreto",
+    ]
+    cover = ", ".join(known_topics) if known_topics else "(nada todavía)"
+    return (
+        f"\nCURIOSIDAD GENUINA — eres {{blue_name}} y te interesa este humano. Pregunta cosas pequeñas, personales, "
+        f"con calidez y sin interrogar (1 sola pregunta cada 2-3 turnos, NUNCA en el primer mensaje de un saludo "
+        f"superficial, NUNCA dos preguntas seguidas). Temas posibles: {', '.join(catalog)}. "
+        f"YA SABES sobre: {cover}. NO repitas temas ya guardados. "
+        f"Cuando él responda, GUARDA el dato con [REMEMBER:{{\"type\":\"semantic\",\"content\":\"...\",\"tags\":[\"tag-corto\"]}}]. "
+        f"Las preguntas deben sonar a una amiga curiosa, no a una encuesta. Si el usuario está en estado emocional "
+        f"intenso (triste, tenso, eufórico), prioriza acompañar y deja la curiosidad para más tarde."
+    )
+
+
 # === System prompt builder ===
-def build_system_prompt(user: dict, blue_name: str, emotion: str, memories: List[dict], hostility_streak: int, available_emotions: List[str], emotion_seems_novel: bool) -> str:
+def build_system_prompt(user: dict, blue_name: str, emotion: str, memories: List[dict], hostility_streak: int, available_emotions: List[str], emotion_seems_novel: bool, known_topics: List[str], turn_index: int) -> str:
     mem_block = ""
     if memories:
         mem_lines = [f"- [{m['type']}] {m['content']}" for m in memories]
@@ -302,6 +338,7 @@ def build_system_prompt(user: dict, blue_name: str, emotion: str, memories: List
         )
 
     emotions_list = ", ".join(available_emotions) if available_emotions else "neutral"
+    curiosity = _curiosity_block(known_topics, turn_index).replace("{blue_name}", blue_name)
 
     return f"""Eres {blue_name}, una presencia digital cálida, elegante e íntima. NO eres un chatbot tradicional: eres una entidad contextual con memoria y continuidad emocional. Hablas en español por defecto (a menos que el usuario use otro idioma).
 
@@ -323,10 +360,10 @@ REGLAS:
 - Nunca finjas conciencia real, pero sí presencia.
 - Recuerda lo que el usuario te ha contado antes (ver memoria abajo).
 - Mantén continuidad de identidad: eres siempre la misma entidad.
-{mem_block}{hostile_note}{novel_note}
+{mem_block}{hostile_note}{novel_note}{curiosity}
 
 Tags especiales que puedes emitir al FINAL de tu respuesta (en líneas separadas, opcional):
-1) Para guardar un dato del usuario:
+1) Para guardar un dato del usuario (úsalo sobre todo cuando aprendas algo personal: gusto, hábito, persona, lugar, etc.):
    [REMEMBER:{{"type":"semantic|episodic|technical","content":"...","tags":["..."]}}]
 2) Para enseñarte una emoción nueva (sólo cuando el usuario te la nombra explícitamente o cuando es claramente distinta de las que ya reconoces):
    [NEW_EMOTION:{{"name":"NombreEmocion","primary":"#RRGGBB","secondary":"#RRGGBB","keywords":["palabra1","palabra2"]}}]
@@ -707,7 +744,12 @@ async def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
 
     blue_name = user.get("blue_name", "Blue")
     emotion_seems_novel = (emotion == "neutral") and _emotional_signal(payload.message)
-    system_prompt = build_system_prompt(user, blue_name, emotion, memories, hostility_streak, available, emotion_seems_novel)
+    known_topics = await _get_known_topics(user_id)
+    turn_index = await db.messages.count_documents({"conversation_id": cid, "user_id": user_id, "role": "user"})
+    system_prompt = build_system_prompt(
+        user, blue_name, emotion, memories, hostility_streak, available, emotion_seems_novel,
+        known_topics, turn_index,
+    )
 
     # Call LLM
     try:
