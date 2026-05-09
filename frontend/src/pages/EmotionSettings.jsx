@@ -122,7 +122,7 @@ export default function EmotionSettings() {
         primary: neoPrimary,
         secondary: neoSecondary,
         keywords: neoKeywords.split(",").map((k) => k.trim()).filter(Boolean),
-      });
+      }, { timeout: 20000 });
       toast.success(`Emoción "${data.created.label}" creada`);
       setNeoOpen(false);
       setNeoLabel(""); setNeoKeywords(""); setNeoHint("");
@@ -130,7 +130,11 @@ export default function EmotionSettings() {
       setActiveEmo(data.created.id);
       await refreshFromServer();
     } catch (e) {
-      toast.error(e?.response?.data?.detail || "No se pudo crear");
+      const msg = e?.response?.data?.detail
+        || (e?.code === "ECONNABORTED" ? "Tiempo de espera agotado, vuelve a intentar" : null)
+        || (!e?.response ? "Sin conexión con el servidor" : null)
+        || "No se pudo crear";
+      toast.error(msg);
     } finally { setNeoBusy(false); }
   };
 
@@ -140,17 +144,20 @@ export default function EmotionSettings() {
     try {
       const { data } = await api.post("/settings/emotions/suggest-keywords", {
         label: neoLabel.trim(),
-        hint: neoHint.trim() || undefined,
-      });
+        hint: (neoHint || "").trim() || undefined,
+      }, { timeout: 30000 });
       const kws = data.keywords || [];
       if (kws.length === 0) { toast.error("La IA no devolvió palabras"); return; }
-      // Merge with existing, dedup
       const existing = neoKeywords.split(",").map((k) => k.trim()).filter(Boolean);
       const merged = Array.from(new Set([...existing, ...kws]));
       setNeoKeywords(merged.join(", "));
       toast.success(`${kws.length} palabras sugeridas`);
     } catch (e) {
-      toast.error(e?.response?.data?.detail || "Error al sugerir");
+      const msg = e?.response?.data?.detail
+        || (e?.code === "ECONNABORTED" ? "La IA tardó demasiado, vuelve a intentar" : null)
+        || (!e?.response ? "Sin conexión con el servidor" : null)
+        || "Error al sugerir";
+      toast.error(msg);
     } finally { setAiBusy(false); }
   };
 
