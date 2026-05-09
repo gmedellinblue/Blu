@@ -40,7 +40,10 @@ export function AuthProvider({ children }) {
 
   const updateBlueName = async (blue_name) => {
     await api.put("/auth/identity", { blue_name });
-    setUser((u) => ({ ...u, blue_name }));
+    // Re-fetch from server to guarantee state is fully in sync
+    const { data } = await api.get("/auth/me");
+    setUser(data);
+    return data;
   };
 
   return (
