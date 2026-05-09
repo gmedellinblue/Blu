@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Trash2, ArrowLeft, Plus } from "lucide-react";
+import MemoryMap from "@/components/MemoryMap";
 import { toast } from "sonner";
 
 const TYPES = ["semantic", "episodic", "technical"];
@@ -53,6 +54,8 @@ export default function Memory() {
 
         <h1 className="font-['Outfit'] text-4xl font-light tracking-tighter mb-2">Memoria</h1>
         <p className="text-zinc-400 mb-8 text-sm">Lo que {blueName} recuerda sobre ti. Solo tú puedes verlo y eliminarlo.</p>
+
+        <MemoryMap memories={items} blueName={blueName} />
 
         <div className="glass rounded-2xl p-5 mb-8">
           <h2 className="font-['Outfit'] text-xl mb-4">Añadir recuerdo</h2>
