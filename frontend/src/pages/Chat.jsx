@@ -107,6 +107,36 @@ export default function Chat() {
     }
   };
 
+  // Downscale large images on the client (max 2048px on longest side, JPEG q=0.85)
+  // → keeps Claude vision quality while staying under MongoDB doc + payload limits.
+  const downscaleImage = (file, maxSide = 2048, quality = 0.85) => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        let { width, height } = img;
+        const longest = Math.max(width, height);
+        if (longest > maxSide) {
+          const scale = maxSide / longest;
+          width = Math.round(width * scale);
+          height = Math.round(height * scale);
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = width; canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, width, height);
+        const isPng = file.type === "image/png";
+        const outMime = isPng ? "image/png" : "image/jpeg";
+        const dataUrl = canvas.toDataURL(outMime, quality);
+        resolve({ dataUrl, mime: outMime });
+      };
+      img.onerror = reject;
+      img.src = reader.result;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+
   const onFilePicked = async (e) => {
     const files = Array.from(e.target.files || []);
     if (!files.length) return;
@@ -121,18 +151,16 @@ export default function Chat() {
       if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
         toast.error(`${file.name}: solo JPG, PNG o WEBP`); continue;
       }
-      if (file.size > 4 * 1024 * 1024) {
-        toast.error(`${file.name}: máx 4MB`); continue;
+      if (file.size > 10 * 1024 * 1024) {
+        toast.error(`${file.name}: máx 10MB`); continue;
       }
-      // Read as base64
-      const dataUrl = await new Promise((res, rej) => {
-        const r = new FileReader();
-        r.onload = () => res(r.result);
-        r.onerror = rej;
-        r.readAsDataURL(file);
-      });
-      const base64 = String(dataUrl).split(",")[1] || "";
-      newOnes.push({ dataUrl, base64, mime: file.type, name: file.name });
+      try {
+        const { dataUrl, mime } = await downscaleImage(file);
+        const base64 = String(dataUrl).split(",")[1] || "";
+        newOnes.push({ dataUrl, base64, mime, name: file.name });
+      } catch (err) {
+        toast.error(`No se pudo procesar ${file.name}`);
+      }
     }
     if (newOnes.length) setAttachments((arr) => [...arr, ...newOnes]);
     if (fileInputRef.current) fileInputRef.current.value = "";

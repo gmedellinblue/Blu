@@ -743,8 +743,9 @@ async def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
             continue
         if mime not in ("image/jpeg", "image/png", "image/webp"):
             raise HTTPException(400, "Formato no soportado. Usa JPG, PNG o WEBP.")
-        if len(b64) > 6 * 1024 * 1024:
-            raise HTTPException(400, "Imagen demasiado grande. Máx 4MB aprox por imagen.")
+        # 10MB raw → ~13.4MB base64
+        if len(b64) > 14 * 1024 * 1024:
+            raise HTTPException(400, "Imagen demasiado grande. Máx 10MB por imagen.")
         cleaned_images.append({"base64": b64, "mime": mime})
     has_image = len(cleaned_images) > 0
 
