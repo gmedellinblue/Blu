@@ -19,7 +19,7 @@ from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field, EmailStr
 
-from emergentintegrations.llm.chat import LlmChat, UserMessage
+from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -68,6 +68,8 @@ class UserOut(BaseModel):
 class ChatRequest(BaseModel):
     conversation_id: Optional[str] = None
     message: str
+    image_base64: Optional[str] = None    # raw base64 (no data:URI prefix). JPEG/PNG/WEBP only.
+    image_mime: Optional[str] = None      # e.g. "image/jpeg"
 
 class ConversationCreate(BaseModel):
     title: Optional[str] = "Nueva conversación"
@@ -723,13 +725,24 @@ async def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
         ).sort("created_at", -1).limit(3).to_list(3)
         hostility_streak = 1 + sum(1 for r in recent if r.get("emotion") == "tensa")
 
-    # Save user message
+    # Validate image (if any) — only JPEG/PNG/WEBP up to ~6MB base64
+    has_image = bool(payload.image_base64 and payload.image_mime)
+    if has_image:
+        if payload.image_mime not in ("image/jpeg", "image/png", "image/webp"):
+            raise HTTPException(400, "Formato no soportado. Usa JPG, PNG o WEBP.")
+        if len(payload.image_base64) > 6 * 1024 * 1024:
+            raise HTTPException(400, "Imagen demasiado grande. Máx 4MB aprox.")
+
+    # Save user message (incluye imagen si la hay)
     user_msg_id = str(uuid.uuid4())
     user_msg = {
         "id": user_msg_id, "conversation_id": cid, "user_id": user_id,
         "role": "user", "content": payload.message, "emotion": emotion,
         "created_at": now_iso(),
     }
+    if has_image:
+        user_msg["image_base64"] = payload.image_base64
+        user_msg["image_mime"] = payload.image_mime
     await db.messages.insert_one(dict(user_msg))
 
     # Recall memory
@@ -764,10 +777,18 @@ async def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
         for m in history[:-1]:  # exclude the just-added user message
             who = "Usuario" if m["role"] == "user" else blue_name
             ctx_lines.append(f"{who}: {m['content']}")
-        ctx_lines.append(f"Usuario: {payload.message}")
+        ctx_lines.append(f"Usuario: {payload.message}" + (" [adjuntó una imagen]" if has_image else ""))
         composed = "\n".join(ctx_lines)
 
-        response_text = await chat_obj.send_message(UserMessage(text=composed))
+        if has_image:
+            user_message_obj = UserMessage(
+                text=composed,
+                file_contents=[ImageContent(image_base64=payload.image_base64)],
+            )
+        else:
+            user_message_obj = UserMessage(text=composed)
+
+        response_text = await chat_obj.send_message(user_message_obj)
     except Exception as e:
         logger.exception("LLM error")
         raise HTTPException(500, f"LLM error: {e}")
