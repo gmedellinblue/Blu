@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { Link } from "react-router-dom";
 import { Input } from "@/components/ui/input";
@@ -10,17 +10,26 @@ import { toast } from "sonner";
 
 export default function Identity() {
   const { user, updateBlueName } = useAuth();
-  const [name, setName] = useState(user?.blue_name || "Blue");
+  const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const save = async () => {
-    if (!name.trim()) return;
+  useEffect(() => {
+    if (user?.blue_name) setName(user.blue_name);
+    else if (user) setName("Blue");
+  }, [user?.blue_name]);
+
+  const save = async (e) => {
+    e?.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) { toast.error("Pon un nombre"); return; }
+    if (trimmed === user?.blue_name) { toast.info("Ese ya es el nombre actual"); return; }
     setBusy(true);
     try {
-      await updateBlueName(name.trim());
-      toast.success(`Está bien. Desde ahora puedes llamarme ${name.trim()}.`);
-    } catch (e) {
-      toast.error("No se pudo actualizar");
+      const updated = await updateBlueName(trimmed);
+      const finalName = updated?.blue_name || trimmed;
+      toast.success(`Está bien. Desde ahora puedes llamarme ${finalName}.`);
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "No se pudo actualizar");
     } finally { setBusy(false); }
   };
 
@@ -38,23 +47,25 @@ export default function Identity() {
           <Orb size={typeof window !== "undefined" && window.innerWidth < 640 ? 160 : 220} />
         </div>
 
-        <div className="glass rounded-2xl p-6">
+        <form onSubmit={save} className="glass rounded-2xl p-6">
           <Label htmlFor="blue-name" className="text-zinc-300">Nombre</Label>
           <Input
             id="blue-name"
             value={name} onChange={(e) => setName(e.target.value)}
             data-testid="identity-name-input"
             className="bg-white/5 border-white/10 text-white emo-border-focus mt-1 text-lg"
+            autoComplete="off"
           />
           <p className="text-xs text-zinc-500 mt-3">
             Ejemplo: "Quiero llamarte Nova." → desde ahora será Nova, sin perder memoria ni continuidad.
           </p>
-          <Button onClick={save} disabled={busy} className="rounded-full mt-5"
+          <p className="text-[11px] text-zinc-600 mt-2">Nombre actual: <span className="text-zinc-400">{user?.blue_name || "(cargando…)"}</span></p>
+          <Button type="submit" disabled={busy || !name.trim()} className="rounded-full mt-5"
             data-testid="identity-save-btn"
             style={{ background: "var(--emo-primary)", color: "#050507" }}>
             {busy ? "Guardando..." : "Guardar"}
           </Button>
-        </div>
+        </form>
 
         <div className="mt-8 glass rounded-2xl p-6">
           <p className="text-xs uppercase tracking-widest text-zinc-500 mb-3">Cuenta</p>

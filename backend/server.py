@@ -391,8 +391,10 @@ async def me(user: dict = Depends(get_current_user)):
 
 @api_router.put("/auth/identity")
 async def update_identity(payload: IdentityUpdate, user: dict = Depends(get_current_user)):
-    await db.users.update_one({"id": user["id"]}, {"$set": {"blue_name": payload.blue_name}})
-    return {"ok": True, "blue_name": payload.blue_name}
+    logger.info(f"[update_identity] user.id={user.get('id')!r} email={user.get('email')!r} -> blue_name={payload.blue_name!r}")
+    res = await db.users.update_one({"id": user["id"]}, {"$set": {"blue_name": payload.blue_name}})
+    logger.info(f"[update_identity] matched={res.matched_count} modified={res.modified_count}")
+    return {"ok": True, "blue_name": payload.blue_name, "matched": res.matched_count, "modified": res.modified_count}
 
 # === Routes: Emotion Settings ===
 def _slugify_emotion(label: str) -> str:
