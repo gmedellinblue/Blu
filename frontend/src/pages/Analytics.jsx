@@ -17,12 +17,14 @@ export default function Analytics() {
 
   if (!data) return <div className="min-h-screen bg-[#050507] text-zinc-400 grid place-items-center">Cargando...</div>;
 
-  const chartData = Object.entries(data.counts).map(([emotion, count]) => ({
-    emotion: emotionsMap[emotion]?.label || emotion,
-    key: emotion,
-    count,
-    fill: emotionsMap[emotion]?.primary || "#888",
-  }));
+  const chartData = Object.entries(data.counts)
+    .filter(([emotion]) => emotion !== "neutral")
+    .map(([emotion, count]) => ({
+      emotion: emotionsMap[emotion]?.label || emotion,
+      key: emotion,
+      count,
+      fill: emotionsMap[emotion]?.primary || "#888",
+    }));
 
   return (
     <div className="min-h-[100dvh] bg-[#050507] text-white px-4 sm:px-6 py-6 sm:py-8">

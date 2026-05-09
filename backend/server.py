@@ -952,16 +952,17 @@ async def emotion_analytics(user: dict = Depends(get_current_user)):
         elif emo:  # legacy: log entries from emotions that no longer exist
             counts[emo] = counts.get(emo, 0) + 1
 
-    # Recommendations
+    # Recommendations — exclude 'neutral' from the meaningful denominator
     recs = []
-    total = sum(counts.values()) or 1
-    if counts.get("tensa", 0) / total > 0.2:
+    meaningful = {e: c for e, c in counts.items() if e != "neutral"}
+    total = sum(meaningful.values()) or 1
+    if meaningful.get("tensa", 0) / total > 0.2:
         recs.append("Detecto bastante tensión últimamente. Considera 5 minutos de respiración consciente o una caminata corta.")
-    if counts.get("triste", 0) / total > 0.25:
+    if meaningful.get("triste", 0) / total > 0.25:
         recs.append("Has estado triste varias veces. Hablar con alguien de confianza o escribir lo que sientes puede ayudar.")
-    if counts.get("feliz", 0) / total > 0.3:
+    if meaningful.get("feliz", 0) / total > 0.3:
         recs.append("Tu energía positiva está alta — buen momento para impulsar un proyecto que tengas pendiente.")
-    if counts.get("filosofica", 0) / total > 0.15:
+    if meaningful.get("filosofica", 0) / total > 0.15:
         recs.append("Estás en modo reflexivo. Anota tus ideas; suelen volverse insights valiosos.")
     if not recs:
         recs.append("Todo en equilibrio. Sigue cultivando lo que te hace bien.")
