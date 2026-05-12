@@ -10,9 +10,10 @@ from pathlib import Path
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional, Literal
 
+import io
 import jwt
 import bcrypt
-from fastapi import FastAPI, APIRouter, HTTPException, Depends, status
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, status, UploadFile, File
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
@@ -20,6 +21,11 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from pydantic import BaseModel, Field, EmailStr
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
+
+try:
+    from emergentintegrations.llm.openai import OpenAISpeechToText
+except Exception:
+    OpenAISpeechToText = None
 
 try:
     from tavily import TavilyClient
@@ -38,6 +44,7 @@ ADMIN_EMAIL = os.environ.get('ADMIN_EMAIL', 'admin@blue.ai')
 ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', 'BlueAdmin2026!')
 TAVILY_API_KEY = os.environ.get('TAVILY_API_KEY', '').strip()
 _tavily = TavilyClient(api_key=TAVILY_API_KEY) if (TavilyClient and TAVILY_API_KEY) else None
+_stt = OpenAISpeechToText(api_key=EMERGENT_LLM_KEY) if OpenAISpeechToText else None
 JWT_ALG = "HS256"
 JWT_EXPIRE_HOURS = 24 * 30
 
@@ -1400,6 +1407,28 @@ async def admin_toggle_active(uid: str, active: bool, _: dict = Depends(require_
         raise HTTPException(404, "Usuario no encontrado")
     return {"ok": True}
 
+@api_router.delete("/admin/users/{uid}")
+async def admin_delete_user(uid: str, admin: dict = Depends(require_admin)):
+    """Permanently delete a user (admin only). Cascades all user data. Admin cannot delete themselves."""
+    target = await db.users.find_one({"id": uid})
+    if not target:
+        raise HTTPException(404, "Usuario no encontrado")
+    if target.get("role") == "admin":
+        raise HTTPException(403, "No se pueden eliminar cuentas de administrador")
+    if uid == admin["id"]:
+        raise HTTPException(403, "No puedes eliminarte a ti mismo")
+
+    deleted = {
+        "conversations": (await db.conversations.delete_many({"user_id": uid})).deleted_count,
+        "messages": (await db.messages.delete_many({"user_id": uid})).deleted_count,
+        "memories": (await db.memories.delete_many({"user_id": uid})).deleted_count,
+        "emotion_settings": (await db.emotion_settings.delete_many({"user_id": uid})).deleted_count,
+        "emotion_log": (await db.emotion_log.delete_many({"user_id": uid})).deleted_count,
+    }
+    await db.users.delete_one({"id": uid})
+    logger.info(f"[admin_delete_user] admin={admin.get('email')} -> deleted user={target.get('email')} cascade={deleted}")
+    return {"ok": True, "email": target.get("email"), "deleted": deleted}
+
 @api_router.get("/admin/stats")
 async def admin_stats(_: dict = Depends(require_admin)):
     users = await db.users.count_documents({})
@@ -1407,6 +1436,53 @@ async def admin_stats(_: dict = Depends(require_admin)):
     msgs = await db.messages.count_documents({})
     mems = await db.memories.count_documents({})
     return {"users": users, "conversations": convs, "messages": msgs, "memories": mems}
+
+# === Routes: Voice (Speech-to-Text via Whisper) ===
+ALLOWED_AUDIO_EXT = {"webm", "wav", "mp3", "m4a", "mp4", "mpeg", "mpga", "ogg"}
+MAX_AUDIO_BYTES = 25 * 1024 * 1024  # 25 MB (Whisper limit)
+
+
+@api_router.post("/voice/transcribe")
+async def voice_transcribe(
+    audio: UploadFile = File(...),
+    user: dict = Depends(get_current_user),
+):
+    """Transcribe a voice note (any length up to 25MB) into Spanish-aware text using Whisper."""
+    if not _stt:
+        raise HTTPException(503, "Servicio de transcripción no disponible")
+
+    raw = await audio.read()
+    if not raw or len(raw) < 1024:
+        raise HTTPException(400, "Audio vacío o demasiado corto")
+    if len(raw) > MAX_AUDIO_BYTES:
+        raise HTTPException(413, "Audio demasiado grande (máx 25MB). Divídelo o acórtalo.")
+
+    # Determine a safe filename + extension for OpenAI (it uses extension to pick the decoder)
+    fname = (audio.filename or "voice.webm").lower()
+    ext = fname.rsplit(".", 1)[-1] if "." in fname else "webm"
+    if ext not in ALLOWED_AUDIO_EXT:
+        # Default to webm (MediaRecorder default) — Whisper supports it
+        ext = "webm"
+        fname = "voice.webm"
+
+    try:
+        buf = io.BytesIO(raw)
+        buf.name = fname  # OpenAI client looks at .name to detect format
+        result = await _stt.transcribe(
+            file=buf,
+            model="whisper-1",
+            response_format="json",
+            # No fixed language — Whisper auto-detects (handles Spanish + English mixed)
+        )
+        text = (getattr(result, "text", "") or "").strip()
+        if not text:
+            raise HTTPException(422, "No se pudo entender el audio. Habla más claro o más cerca del micrófono.")
+        return {"text": text, "bytes": len(raw), "format": ext}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("Whisper transcription failed")
+        raise HTTPException(500, f"Error de transcripción: {e}")
 
 # === Health ===
 @api_router.get("/")

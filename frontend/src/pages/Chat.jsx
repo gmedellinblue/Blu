@@ -6,6 +6,7 @@ import { useOnline } from "@/hooks/useOnline";
 import { resolveShape } from "@/lib/shapes";
 import Sidebar from "@/components/Sidebar";
 import Orb from "@/components/Orb";
+import VoiceRecorder from "@/components/VoiceRecorder";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Send, Pencil, Check, X, Trash2, Menu, Image as ImageIcon, Paperclip } from "lucide-react";
@@ -35,6 +36,7 @@ export default function Chat() {
   const [actionsOpenId, setActionsOpenId] = useState(null);
   const [attachments, setAttachments] = useState([]); // [{ dataUrl, base64, mime, name }]
   const [showAllHistory, setShowAllHistory] = useState(false);
+  const [voiceActive, setVoiceActive] = useState(false);
   const scrollRef = useRef(null);
   const fileInputRef = useRef(null);
   const orbSize = useViewportOrbSize();
@@ -479,34 +481,47 @@ export default function Chat() {
               className="hidden"
               data-testid="chat-file-input"
             />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={sending || attachments.length >= MAX_IMAGES}
-              className="text-zinc-400 hover:text-white p-1.5 shrink-0 disabled:opacity-40"
-              data-testid="chat-attach-btn"
-              aria-label="Adjuntar imagen"
-            >
-              <Paperclip size={18} />
-            </button>
-            <Input
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder={!online ? "Sin conexión..." : (attachments.length ? "Describe o pregunta sobre las imágenes..." : `Habla con ${blueName}...`)}
-              data-testid="chat-input"
-              className="bg-transparent border-0 text-white focus-visible:ring-0 focus-visible:ring-offset-0 placeholder:text-zinc-500 text-sm sm:text-base"
-              disabled={sending || !online}
-            />
-            <Button
-              type="submit"
-              disabled={sending || !online || (!input.trim() && attachments.length === 0)}
-              data-testid="chat-send-btn"
-              size="icon"
-              className="rounded-full shrink-0 h-9 w-9 sm:h-10 sm:w-10"
-              style={{ background: "var(--emo-primary)", color: "#050507" }}
-            >
-              <Send size={16} />
-            </Button>
+            {!voiceActive && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={sending || attachments.length >= MAX_IMAGES}
+                  className="text-zinc-400 hover:text-white p-1.5 shrink-0 disabled:opacity-40"
+                  data-testid="chat-attach-btn"
+                  aria-label="Adjuntar imagen"
+                >
+                  <Paperclip size={18} />
+                </button>
+                <Input
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  placeholder={!online ? "Sin conexión..." : (attachments.length ? "Describe o pregunta sobre las imágenes..." : `Habla con ${blueName}...`)}
+                  data-testid="chat-input"
+                  className="bg-transparent border-0 text-white focus-visible:ring-0 focus-visible:ring-offset-0 placeholder:text-zinc-500 text-sm sm:text-base"
+                  disabled={sending || !online}
+                />
+              </>
+            )}
+            {!voiceActive && (input.trim() || attachments.length > 0) ? (
+              <Button
+                type="submit"
+                disabled={sending || !online}
+                data-testid="chat-send-btn"
+                size="icon"
+                className="rounded-full shrink-0 h-9 w-9 sm:h-10 sm:w-10"
+                style={{ background: "var(--emo-primary)", color: "#050507" }}
+              >
+                <Send size={16} />
+              </Button>
+            ) : (
+              <VoiceRecorder
+                onTranscribed={(t) => { setInput((prev) => prev ? `${prev} ${t}` : t); }}
+                onRecordingChange={setVoiceActive}
+                disabled={sending || !online}
+                emoColor={palette.primary}
+              />
+            )}
           </div>
           <p className="hidden sm:block text-center text-[10px] uppercase tracking-widest text-zinc-600 mt-3">
             Tus datos son tuyos · Memoria privada

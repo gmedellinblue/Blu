@@ -387,16 +387,7 @@ export default function Orb({ size = 280, shape = "orb", interactive = true }) {
     const points = new THREE.Points(geometry, material);
     scene.add(points);
 
-    const coreGeo = new THREE.SphereGeometry(0.55, 32, 32);
-    const coreMat = new THREE.MeshBasicMaterial({
-      color: 0x00f0ff,
-      transparent: true,
-      opacity: 0.18,
-      blending: THREE.AdditiveBlending,
-    });
-    const core = new THREE.Mesh(coreGeo, coreMat);
-    scene.add(core);
-
+    // Outer halo only (the inner core mesh was removed per user request — keep only particles)
     const haloGeo = new THREE.SphereGeometry(1.25, 32, 32);
     const haloMat = new THREE.MeshBasicMaterial({
       color: 0x0080ff,
@@ -487,7 +478,6 @@ export default function Orb({ size = 280, shape = "orb", interactive = true }) {
 
       // Slow color transition (~4-5s)
       material.color.lerp(targetColor, 0.008);
-      coreMat.color.lerp(targetColor, 0.008);
       haloMat.color.lerp(targetSecondary, 0.008);
 
       // Global rotation (gentler for non-orb shapes)
@@ -499,8 +489,6 @@ export default function Orb({ size = 280, shape = "orb", interactive = true }) {
       const haloPulse = 1 + Math.sin(t * breathHz * 1.1) * 0.05 + heart * 0.6
         + (ripActive ? Math.exp(-rt * 2.2) * 0.18 : 0);
       halo.scale.setScalar(haloPulse);
-      coreMat.opacity = 0.16 + Math.sin(t * breathHz * 1.5) * 0.04 + heart * 0.5
-        + (ripActive ? Math.exp(-rt * 2.5) * 0.15 : 0);
 
       renderer.render(scene, camera);
       rafId = requestAnimationFrame(animate);
@@ -514,7 +502,6 @@ export default function Orb({ size = 280, shape = "orb", interactive = true }) {
       geometry.dispose();
       material.dispose();
       sprite.dispose();
-      coreGeo.dispose(); coreMat.dispose();
       haloGeo.dispose(); haloMat.dispose();
       renderer.dispose();
     };
