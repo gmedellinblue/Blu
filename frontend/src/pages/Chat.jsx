@@ -7,6 +7,7 @@ import { resolveShape } from "@/lib/shapes";
 import Sidebar from "@/components/Sidebar";
 import Orb from "@/components/Orb";
 import VoiceRecorder from "@/components/VoiceRecorder";
+import MessageReactions from "@/components/MessageReactions";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Send, Pencil, Check, X, Trash2, Menu, Image as ImageIcon, Paperclip } from "lucide-react";
@@ -37,6 +38,7 @@ export default function Chat() {
   const [attachments, setAttachments] = useState([]); // [{ dataUrl, base64, mime, name }]
   const [showAllHistory, setShowAllHistory] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
+  const [reactions, setReactions] = useState([]);
   const scrollRef = useRef(null);
   const fileInputRef = useRef(null);
   const orbSize = useViewportOrbSize();
@@ -48,11 +50,16 @@ export default function Chat() {
   // Lock body scroll only on chat
   useEffect(() => {
     document.body.classList.add("chat-locked");
-    // Refresh user on each visit to chat — ensures latest blue_name is shown
     refreshUser?.();
+    // Load reactions once
+    api.get("/reactions").then(({ data }) => setReactions(data)).catch(() => {});
     return () => document.body.classList.remove("chat-locked");
     // eslint-disable-next-line
   }, []);
+
+  const handleMessageUpdate = (mid, patch) => {
+    setMessages((prev) => prev.map((m) => m.id === mid ? { ...m, ...patch } : m));
+  };
 
   const loadMessages = async (cid) => {
     setShowAllHistory(false);
@@ -361,6 +368,14 @@ export default function Chat() {
                                     </div>
                                   </div>
                                 )}
+                                {!m._pending && (
+                                  <MessageReactions
+                                    message={m}
+                                    reactions={reactions}
+                                    onReactionsChange={setReactions}
+                                    onMessageUpdate={handleMessageUpdate}
+                                  />
+                                )}
                               </div>
                             ) : (
                               <div className={`glass rounded-2xl px-4 py-2.5 relative ${m._pending ? "opacity-60" : ""}`}>
@@ -414,6 +429,14 @@ export default function Chat() {
                                       <button onClick={() => delMsg(m)} className="bg-[#1A1A22] border border-white/10 rounded-full p-1.5 text-zinc-400 hover:text-red-400" data-testid={`msg-delete-${m.id}`}><Trash2 size={12} /></button>
                                     </div>
                                   </>
+                                )}
+                                {!m._pending && editingId !== m.id && (
+                                  <MessageReactions
+                                    message={m}
+                                    reactions={reactions}
+                                    onReactionsChange={setReactions}
+                                    onMessageUpdate={handleMessageUpdate}
+                                  />
                                 )}
                               </div>
                             )}

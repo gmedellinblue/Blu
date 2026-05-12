@@ -91,6 +91,20 @@ class ChatRequest(BaseModel):
 class ConversationCreate(BaseModel):
     title: Optional[str] = "Nueva conversación"
 
+class ConversationUpdate(BaseModel):
+    title: str
+
+class MessageReaction(BaseModel):
+    reaction: Optional[str] = None  # None / "" clears
+
+class MessageCorrectEmotion(BaseModel):
+    emotion: str
+
+class CustomReactionCreate(BaseModel):
+    id: str
+    label: str
+    icon: str  # 1-2 chars or emoji
+
 class IdentityUpdate(BaseModel):
     blue_name: str
 
@@ -896,6 +910,20 @@ async def delete_conversation(cid: str, user: dict = Depends(get_current_user)):
     await db.messages.delete_many({"conversation_id": cid, "user_id": user["id"]})
     return {"ok": True}
 
+
+@api_router.patch("/conversations/{cid}")
+async def rename_conversation(cid: str, payload: ConversationUpdate, user: dict = Depends(get_current_user)):
+    title = (payload.title or "").strip()[:120]
+    if not title:
+        raise HTTPException(400, "El título no puede estar vacío")
+    res = await db.conversations.update_one(
+        {"id": cid, "user_id": user["id"]},
+        {"$set": {"title": title, "updated_at": now_iso()}},
+    )
+    if res.matched_count == 0:
+        raise HTTPException(404, "No encontrada")
+    return {"ok": True, "id": cid, "title": title}
+
 @api_router.get("/conversations/{cid}/messages")
 async def list_messages(cid: str, user: dict = Depends(get_current_user)):
     msgs = await db.messages.find(
@@ -919,6 +947,162 @@ async def delete_message(mid: str, user: dict = Depends(get_current_user)):
     if res.deleted_count == 0:
         raise HTTPException(404, "No encontrado")
     return {"ok": True}
+
+
+# === Reactions (defaults + custom per user) ===
+DEFAULT_REACTIONS = [
+    {"id": "like",   "label": "Me gusta",    "icon": "👍"},
+    {"id": "love",   "label": "Me encanta",  "icon": "❤️"},
+    {"id": "dislike","label": "No me gusta", "icon": "👎"},
+    {"id": "angry",  "label": "Me enoja",    "icon": "😡"},
+]
+
+
+async def get_user_reactions(user_id: str) -> list:
+    doc = await db.users.find_one({"id": user_id}, {"_id": 0, "custom_reactions": 1}) or {}
+    customs = doc.get("custom_reactions") or []
+    return list(DEFAULT_REACTIONS) + [c for c in customs if isinstance(c, dict)]
+
+
+@api_router.get("/reactions")
+async def list_reactions(user: dict = Depends(get_current_user)):
+    return await get_user_reactions(user["id"])
+
+
+@api_router.post("/reactions")
+async def add_reaction(payload: CustomReactionCreate, user: dict = Depends(get_current_user)):
+    rid = re.sub(r"[^a-z0-9_-]", "", payload.id.lower().strip())[:32]
+    if not rid:
+        raise HTTPException(400, "ID inválido")
+    if rid in {r["id"] for r in DEFAULT_REACTIONS}:
+        raise HTTPException(400, "Ese ID ya existe")
+    label = (payload.label or "").strip()[:40]
+    icon = (payload.icon or "").strip()[:8] or "•"
+    if not label:
+        raise HTTPException(400, "Etiqueta vacía")
+    full = await db.users.find_one({"id": user["id"]}, {"_id": 0, "custom_reactions": 1}) or {}
+    customs = list(full.get("custom_reactions") or [])
+    if any((c.get("id") == rid) for c in customs):
+        raise HTTPException(400, "Esa reacción ya existe")
+    if len(customs) >= 12:
+        raise HTTPException(400, "Máximo 12 reacciones personalizadas")
+    customs.append({"id": rid, "label": label, "icon": icon, "created_at": now_iso()})
+    await db.users.update_one({"id": user["id"]}, {"$set": {"custom_reactions": customs}})
+    return await get_user_reactions(user["id"])
+
+
+@api_router.delete("/reactions/{rid}")
+async def delete_reaction(rid: str, user: dict = Depends(get_current_user)):
+    if rid in {r["id"] for r in DEFAULT_REACTIONS}:
+        raise HTTPException(400, "No se pueden eliminar las reacciones por defecto")
+    res = await db.users.update_one(
+        {"id": user["id"]},
+        {"$pull": {"custom_reactions": {"id": rid}}},
+    )
+    # Also clean up any messages that used this custom reaction
+    await db.messages.update_many(
+        {"user_id": user["id"], "reaction": rid},
+        {"$unset": {"reaction": ""}},
+    )
+    return {"ok": True, "matched": res.matched_count}
+
+
+@api_router.put("/messages/{mid}/reaction")
+async def react_to_message(mid: str, payload: MessageReaction, user: dict = Depends(get_current_user)):
+    msg = await db.messages.find_one({"id": mid, "user_id": user["id"]}, {"_id": 0})
+    if not msg:
+        raise HTTPException(404, "Mensaje no encontrado")
+    rid = (payload.reaction or "").strip()
+    if rid:
+        valid_ids = {r["id"] for r in (await get_user_reactions(user["id"]))}
+        if rid not in valid_ids:
+            raise HTTPException(400, "Reacción no válida")
+        await db.messages.update_one(
+            {"id": mid, "user_id": user["id"]},
+            {"$set": {"reaction": rid, "reaction_at": now_iso()}},
+        )
+        # If it's an assistant message, record signal in memory so Blue learns user's preference
+        if msg.get("role") == "assistant":
+            short = (msg.get("content") or "")[:160]
+            sign = "positiva" if rid in ("like", "love") else ("negativa" if rid in ("dislike", "angry") else "neutra")
+            await db.memories.insert_one({
+                "id": str(uuid.uuid4()),
+                "user_id": user["id"],
+                "type": "semantic",
+                "content": f"Reacción {sign} ({rid}) a mi respuesta: «{short}»",
+                "tags": ["reaccion", "feedback", rid],
+                "created_at": now_iso(),
+                "auto": True,
+            })
+    else:
+        await db.messages.update_one(
+            {"id": mid, "user_id": user["id"]},
+            {"$unset": {"reaction": "", "reaction_at": ""}},
+        )
+    return {"ok": True, "reaction": rid or None}
+
+
+@api_router.put("/messages/{mid}/correct-emotion")
+async def correct_emotion(mid: str, payload: MessageCorrectEmotion, user: dict = Depends(get_current_user)):
+    """The user re-labels the emotion of a message. We update the message AND
+    extract content words into the user's keyword dictionary for that emotion → Blue learns."""
+    new_emo = (payload.emotion or "").strip().lower()
+    if not new_emo:
+        raise HTTPException(400, "Emoción vacía")
+
+    settings = await get_user_emotion_settings(user["id"])
+    if new_emo not in settings["palettes"]:
+        raise HTTPException(400, "Emoción desconocida")
+
+    msg = await db.messages.find_one({"id": mid, "user_id": user["id"]}, {"_id": 0})
+    if not msg:
+        raise HTTPException(404, "Mensaje no encontrado")
+
+    old_emo = msg.get("emotion")
+    await db.messages.update_one(
+        {"id": mid, "user_id": user["id"]},
+        {"$set": {"emotion": new_emo, "emotion_corrected": True}},
+    )
+
+    # Learning: extract content keywords from this message and add them to the new emotion's keyword set
+    # (only words ≥4 chars, not in stoplist) so future detection is more accurate.
+    learned = []
+    if msg.get("role") == "user" and msg.get("content"):
+        text = _strip_accents((msg["content"] or "").lower())
+        text = re.sub(r"[^a-z0-9\s]", " ", text)
+        STOP = {
+            "para","pero","como","esta","este","esto","estoy","estas","muy","mas","los","las","una","unos","unas",
+            "del","con","por","que","de","y","a","el","en","la","lo","es","ser","mi","tu","su","yo","te","me",
+            "se","no","si","ya","han","ha","he","fue","son","soy","sin","ese","esa","aqui","alli","ahora","hoy",
+            "tambien","todo","todos","cuando","donde","quien","cual","cosa","cosas","hay","habia","tenia",
+            "tener","hace","hacer","hecho","sabe","saber","ver","puedo","puedes","puede","quiero","quieres",
+            "vamos","vas","voy","viene","vine","fui","ire","ire",
+        }
+        tokens = [w for w in text.split() if len(w) >= 4 and w not in STOP and not w.isdigit()]
+        # Take up to 5 most distinctive (longest) tokens not already present
+        existing = set(settings["keywords"].get(new_emo, []))
+        candidates = sorted(set(tokens), key=len, reverse=True)
+        for w in candidates:
+            if w in existing or w in {kw for kws in settings["keywords"].values() for kw in kws}:
+                continue
+            learned.append(w)
+            if len(learned) >= 5:
+                break
+
+    if learned:
+        # Merge into emotion_settings.keywords[new_emo]
+        existing_kws = list(settings["keywords"].get(new_emo, []))
+        merged = list({*(existing_kws + learned)})[:30]
+        await db.emotion_settings.update_one(
+            {"user_id": user["id"]},
+            {
+                "$set": {f"keywords.{new_emo}": merged, "updated_at": now_iso()},
+                "$setOnInsert": {"user_id": user["id"], "created_at": now_iso()},
+            },
+            upsert=True,
+        )
+
+    return {"ok": True, "old_emotion": old_emo, "new_emotion": new_emo, "learned_keywords": learned}
 
 # === Routes: Chat ===
 @api_router.post("/chat")

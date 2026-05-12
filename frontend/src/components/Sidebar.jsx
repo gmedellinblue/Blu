@@ -5,7 +5,7 @@ import { useEmotion } from "@/context/EmotionContext";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Plus, Trash2, Brain, BarChart3, Settings, LogOut, Search, Shield, X, Palette } from "lucide-react";
+import { Plus, Trash2, Brain, BarChart3, Settings, LogOut, Search, Shield, X, Palette, Pencil, Check } from "lucide-react";
 import { toast } from "sonner";
 
 function SidebarBody({ activeId, onSelect, onNew, onClose }) {
@@ -13,6 +13,8 @@ function SidebarBody({ activeId, onSelect, onNew, onClose }) {
   const { emotionsMap } = useEmotion();
   const [convs, setConvs] = useState([]);
   const [q, setQ] = useState("");
+  const [editingId, setEditingId] = useState(null);
+  const [editTitle, setEditTitle] = useState("");
 
   const load = async () => {
     try {
@@ -29,6 +31,33 @@ function SidebarBody({ activeId, onSelect, onNew, onClose }) {
     toast.success("Conversación eliminada");
     if (activeId === id) onNew();
     load();
+  };
+
+  const startEdit = (c, ev) => {
+    ev.stopPropagation();
+    setEditingId(c.id);
+    setEditTitle(c.title);
+  };
+
+  const saveEdit = async (ev) => {
+    ev?.stopPropagation?.();
+    if (!editingId) return;
+    const title = editTitle.trim();
+    if (!title) { toast.error("Título vacío"); return; }
+    try {
+      await api.patch(`/conversations/${editingId}`, { title });
+      setConvs((prev) => prev.map((c) => c.id === editingId ? { ...c, title } : c));
+      setEditingId(null);
+      toast.success("Título actualizado");
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "No se pudo renombrar");
+    }
+  };
+
+  const cancelEdit = (ev) => {
+    ev?.stopPropagation?.();
+    setEditingId(null);
+    setEditTitle("");
   };
 
   const filtered = convs.filter((c) => c.title.toLowerCase().includes(q.toLowerCase()));
@@ -83,11 +112,11 @@ function SidebarBody({ activeId, onSelect, onNew, onClose }) {
           <p className="text-xs text-zinc-600 px-2 py-3">Sin conversaciones aún.</p>
         )}
         {filtered.map((c) => (
-          <button
+          <div
             key={c.id}
-            onClick={() => handleSelect(c.id)}
+            onClick={() => editingId !== c.id && handleSelect(c.id)}
             data-testid={`conv-item-${c.id}`}
-            className={`group w-full text-left px-3 py-2.5 mb-1 rounded-lg transition flex items-center gap-2 ${
+            className={`group w-full text-left px-3 py-2.5 mb-1 rounded-lg transition flex items-center gap-2 cursor-pointer ${
               activeId === c.id ? "bg-white/[0.07] text-white" : "text-zinc-400 hover:bg-white/[0.04] hover:text-white"
             }`}
           >
@@ -95,14 +124,59 @@ function SidebarBody({ activeId, onSelect, onNew, onClose }) {
               className="w-1.5 h-1.5 rounded-full shrink-0"
               style={{ background: emotionsMap?.[c.emotion]?.primary || "#666" }}
             />
-            <span className="flex-1 truncate text-sm">{c.title}</span>
-            <Trash2
-              size={14}
-              onClick={(e) => remove(c.id, e)}
-              className="opacity-60 md:opacity-0 md:group-hover:opacity-60 hover:!opacity-100 hover:text-red-400 transition shrink-0"
-              data-testid={`conv-delete-${c.id}`}
-            />
-          </button>
+            {editingId === c.id ? (
+              <>
+                <Input
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") saveEdit(e);
+                    if (e.key === "Escape") cancelEdit(e);
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                  autoFocus
+                  className="bg-white/5 border-white/10 h-7 text-sm flex-1 px-2"
+                  data-testid={`conv-rename-input-${c.id}`}
+                />
+                <button
+                  onClick={saveEdit}
+                  data-testid={`conv-rename-save-${c.id}`}
+                  className="text-emerald-400 hover:text-emerald-300 shrink-0 p-0.5"
+                  title="Guardar"
+                >
+                  <Check size={14} />
+                </button>
+                <button
+                  onClick={cancelEdit}
+                  data-testid={`conv-rename-cancel-${c.id}`}
+                  className="text-zinc-500 hover:text-zinc-300 shrink-0 p-0.5"
+                  title="Cancelar"
+                >
+                  <X size={14} />
+                </button>
+              </>
+            ) : (
+              <>
+                <span className="flex-1 truncate text-sm">{c.title}</span>
+                <button
+                  onClick={(e) => startEdit(c, e)}
+                  data-testid={`conv-rename-${c.id}`}
+                  className="opacity-60 md:opacity-0 md:group-hover:opacity-60 hover:!opacity-100 hover:text-white transition shrink-0 p-0.5"
+                  title="Renombrar"
+                >
+                  <Pencil size={13} />
+                </button>
+                <button
+                  onClick={(e) => remove(c.id, e)}
+                  data-testid={`conv-delete-${c.id}`}
+                  className="opacity-60 md:opacity-0 md:group-hover:opacity-60 hover:!opacity-100 hover:text-red-400 transition shrink-0 p-0.5"
+                  title="Eliminar"
+                >
+                  <Trash2 size={13} />
+                </button>
+              </>
+            )}
+          </div>
         ))}
       </div>
 
