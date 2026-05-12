@@ -1472,7 +1472,8 @@ async def voice_transcribe(
             file=buf,
             model="whisper-1",
             response_format="json",
-            # No fixed language — Whisper auto-detects (handles Spanish + English mixed)
+            language="es",  # Forzar español
+            prompt="Transcripción de una conversación personal en español. El asistente se llama Blue.",
         )
         text = (getattr(result, "text", "") or "").strip()
         if not text:

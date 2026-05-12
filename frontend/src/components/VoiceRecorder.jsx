@@ -161,8 +161,8 @@ export default function VoiceRecorder({ onTranscribed, onRecordingChange, disabl
       form.append("audio", blob, `voice.${ext}`);
 
       const { data } = await api.post("/voice/transcribe", form, {
-        headers: { "Content-Type": "multipart/form-data" },
-        timeout: 120000,
+        // DON'T set Content-Type manually — axios auto-generates `multipart/form-data; boundary=...`.
+        timeout: 180000,
       });
       const text = (data?.text || "").trim();
       if (!text) {
@@ -172,7 +172,9 @@ export default function VoiceRecorder({ onTranscribed, onRecordingChange, disabl
         toast.success("Audio transcrito");
       }
     } catch (err) {
-      toast.error(err?.response?.data?.detail || "Error al transcribir");
+      console.error("voice transcribe error", err, err?.response?.data);
+      const detail = err?.response?.data?.detail || err?.message || "Error al transcribir";
+      toast.error("Error al transcribir", { description: detail.toString().slice(0, 200) });
     } finally {
       setUploading(false);
       setElapsed(0);
