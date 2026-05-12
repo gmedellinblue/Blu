@@ -9,7 +9,7 @@ import Orb from "@/components/Orb";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Send, Pencil, Check, X, Trash2, Menu, Image as ImageIcon, Paperclip } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import { toast } from "sonner";
 
 function useViewportOrbSize() {
@@ -34,12 +34,14 @@ export default function Chat() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [actionsOpenId, setActionsOpenId] = useState(null);
   const [attachments, setAttachments] = useState([]); // [{ dataUrl, base64, mime, name }]
+  const [showAllHistory, setShowAllHistory] = useState(false);
   const scrollRef = useRef(null);
   const fileInputRef = useRef(null);
   const orbSize = useViewportOrbSize();
   const online = useOnline();
 
   const MAX_IMAGES = 4;
+  const MAX_VISIBLE = 50;
 
   // Lock body scroll only on chat
   useEffect(() => {
@@ -51,13 +53,19 @@ export default function Chat() {
   }, []);
 
   const loadMessages = async (cid) => {
-    if (!cid) { setMessages([]); return; }
+    setShowAllHistory(false);
+    if (!cid) {
+      // New conversation → reset state AND emotion so colors don't bleed from previous chat
+      setMessages([]);
+      setEmotion("neutral");
+      return;
+    }
     const cacheKey = `blue_msgs_${cid}`;
-    // Try network first; if offline, fall back to local cache
     try {
       const { data } = await api.get(`/conversations/${cid}/messages`);
       setMessages(data);
-      if (data.length) setEmotion(data[data.length - 1].emotion || "neutral");
+      // Per-conversation emotion: use this conv's last emotion (or neutral if empty)
+      setEmotion(data.length ? (data[data.length - 1].emotion || "neutral") : "neutral");
       try { localStorage.setItem(cacheKey, JSON.stringify(data.slice(-100))); } catch { /* quota */ }
     } catch (err) {
       const cached = localStorage.getItem(cacheKey);
@@ -65,7 +73,7 @@ export default function Chat() {
         try {
           const data = JSON.parse(cached);
           setMessages(data);
-          if (data.length) setEmotion(data[data.length - 1].emotion || "neutral");
+          setEmotion(data.length ? (data[data.length - 1].emotion || "neutral") : "neutral");
           toast.message("Sin conexión", { description: "Mostrando mensajes guardados localmente." });
           return;
         } catch { /* ignore */ }
@@ -276,107 +284,144 @@ export default function Chat() {
                   <p className="text-xs mt-2 text-zinc-600">Tus conversaciones, recuerdos y emociones son solo tuyas.</p>
                 </div>
               )}
-              <AnimatePresence initial={false}>
-                {messages.map((m) => (
-                  <motion.div
-                    key={m.id}
-                    layout
-                    initial={{ opacity: 0, y: 12 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.4 }}
-                    className={`group flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
-                    data-testid={`msg-${m.role}-${m.id}`}
-                  >
-                    <div className={`max-w-[88%] sm:max-w-[80%] ${m.role === "user" ? "ml-auto" : "mr-auto"}`}>
-                      {m.role === "assistant" ? (
-                        <div>
-                          <p className="text-[11px] uppercase tracking-widest mb-1" style={{ color: emotionsMap[m.emotion]?.primary || palette.primary }}>
-                            {blueName}
-                          </p>
-                          <p className="text-zinc-100 leading-relaxed whitespace-pre-wrap text-sm sm:text-base" style={{ textShadow: `0 0 18px ${emotionsMap[m.emotion]?.glow || palette.glow}` }}>
-                            {m.content}
-                          </p>
-                          {Array.isArray(m.search_sources) && m.search_sources.length > 0 && (
-                            <div className="mt-2 pt-2 border-t border-white/5" data-testid={`msg-sources-${m.id}`}>
-                              <p className="text-[10px] uppercase tracking-widest text-zinc-500 mb-1.5">Fuentes web</p>
-                              <div className="flex flex-col gap-1">
-                                {m.search_sources.map((s, i) => (
-                                  <a
-                                    key={i}
-                                    href={s.url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="text-xs text-zinc-300 hover:text-white truncate inline-flex items-center gap-1.5"
-                                    style={{ color: emotionsMap[m.emotion]?.primary || palette.primary }}
-                                    data-testid={`msg-source-${m.id}-${i}`}
-                                  >
-                                    <span className="opacity-60">[{i + 1}]</span>
-                                    <span className="truncate">{s.title || s.url}</span>
-                                  </a>
-                                ))}
+
+              {(() => {
+                const total = messages.length;
+                const hiddenCount = !showAllHistory && total > MAX_VISIBLE ? total - MAX_VISIBLE : 0;
+                const visible = hiddenCount > 0 ? messages.slice(-MAX_VISIBLE) : messages;
+                const lastId = total ? messages[total - 1].id : null;
+                return (
+                  <>
+                    {hiddenCount > 0 && (
+                      <div
+                        className="text-center py-3 px-4 rounded-xl bg-white/[0.03] border border-white/5"
+                        data-testid="messages-hidden-notice"
+                      >
+                        <p className="text-[11px] text-zinc-500 mb-1">
+                          {hiddenCount} {hiddenCount === 1 ? "mensaje anterior oculto" : "mensajes anteriores ocultos"} para mejorar el rendimiento
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setShowAllHistory(true)}
+                          data-testid="load-all-history-btn"
+                          className="text-xs underline hover:text-white"
+                          style={{ color: "var(--emo-primary)" }}
+                        >
+                          Cargar todo el historial
+                        </button>
+                      </div>
+                    )}
+                    {visible.map((m) => {
+                      // Only animate the most recent message — old ones render statically (much cheaper).
+                      const isLatest = m.id === lastId;
+                      const Wrapper = isLatest ? motion.div : "div";
+                      const wrapperProps = isLatest
+                        ? {
+                            initial: { opacity: 0, y: 12 },
+                            animate: { opacity: 1, y: 0 },
+                            transition: { duration: 0.4 },
+                          }
+                        : {};
+                      return (
+                        <Wrapper
+                          key={m.id}
+                          {...wrapperProps}
+                          className={`group flex ${m.role === "user" ? "justify-end" : "justify-start"}`}
+                          data-testid={`msg-${m.role}-${m.id}`}
+                        >
+                          <div className={`max-w-[88%] sm:max-w-[80%] ${m.role === "user" ? "ml-auto" : "mr-auto"}`}>
+                            {m.role === "assistant" ? (
+                              <div>
+                                <p className="text-[11px] uppercase tracking-widest mb-1" style={{ color: emotionsMap[m.emotion]?.primary || palette.primary }}>
+                                  {blueName}
+                                </p>
+                                <p className="text-zinc-100 leading-relaxed whitespace-pre-wrap text-sm sm:text-base" style={{ textShadow: `0 0 18px ${emotionsMap[m.emotion]?.glow || palette.glow}` }}>
+                                  {m.content}
+                                </p>
+                                {Array.isArray(m.search_sources) && m.search_sources.length > 0 && (
+                                  <div className="mt-2 pt-2 border-t border-white/5" data-testid={`msg-sources-${m.id}`}>
+                                    <p className="text-[10px] uppercase tracking-widest text-zinc-500 mb-1.5">Fuentes web</p>
+                                    <div className="flex flex-col gap-1">
+                                      {m.search_sources.map((s, i) => (
+                                        <a
+                                          key={i}
+                                          href={s.url}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          className="text-xs text-zinc-300 hover:text-white truncate inline-flex items-center gap-1.5"
+                                          style={{ color: emotionsMap[m.emotion]?.primary || palette.primary }}
+                                          data-testid={`msg-source-${m.id}-${i}`}
+                                        >
+                                          <span className="opacity-60">[{i + 1}]</span>
+                                          <span className="truncate">{s.title || s.url}</span>
+                                        </a>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
                               </div>
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <div className={`glass rounded-2xl px-4 py-2.5 relative ${m._pending ? "opacity-60" : ""}`}>
-                          {(() => {
-                            const imgs = m.images && m.images.length
-                              ? m.images
-                              : (m.image_base64 && m.image_mime
-                                  ? [{ base64: m.image_base64, mime: m.image_mime }]
-                                  : []);
-                            if (!imgs.length) return null;
-                            const cls = imgs.length === 1
-                              ? "grid-cols-1"
-                              : imgs.length === 2 ? "grid-cols-2"
-                              : "grid-cols-2 sm:grid-cols-3";
-                            return (
-                              <div className={`grid ${cls} gap-1.5 mb-2`}>
-                                {imgs.map((im, i) => (
-                                  <img
-                                    key={i}
-                                    src={`data:${im.mime};base64,${im.base64}`}
-                                    alt=""
-                                    className="rounded-lg w-full max-h-64 object-cover"
-                                    data-testid={`msg-image-${m.id}-${i}`}
-                                  />
-                                ))}
+                            ) : (
+                              <div className={`glass rounded-2xl px-4 py-2.5 relative ${m._pending ? "opacity-60" : ""}`}>
+                                {(() => {
+                                  const imgs = m.images && m.images.length
+                                    ? m.images
+                                    : (m.image_base64 && m.image_mime
+                                        ? [{ base64: m.image_base64, mime: m.image_mime }]
+                                        : []);
+                                  if (!imgs.length) return null;
+                                  const cls = imgs.length === 1
+                                    ? "grid-cols-1"
+                                    : imgs.length === 2 ? "grid-cols-2"
+                                    : "grid-cols-2 sm:grid-cols-3";
+                                  return (
+                                    <div className={`grid ${cls} gap-1.5 mb-2`}>
+                                      {imgs.map((im, i) => (
+                                        <img
+                                          key={i}
+                                          src={`data:${im.mime};base64,${im.base64}`}
+                                          alt=""
+                                          className="rounded-lg w-full max-h-64 object-cover"
+                                          data-testid={`msg-image-${m.id}-${i}`}
+                                        />
+                                      ))}
+                                    </div>
+                                  );
+                                })()}
+                                {editingId === m.id ? (
+                                  <div className="flex items-center gap-2">
+                                    <Input
+                                      value={editText}
+                                      onChange={(e) => setEditText(e.target.value)}
+                                      className="bg-transparent border-white/10 text-white text-sm"
+                                      data-testid="msg-edit-input"
+                                    />
+                                    <button onClick={() => saveEdit(m)} className="text-emerald-400 p-1" data-testid="msg-edit-save"><Check size={16} /></button>
+                                    <button onClick={() => setEditingId(null)} className="text-zinc-400 p-1"><X size={16} /></button>
+                                  </div>
+                                ) : (
+                                  <>
+                                    <p
+                                      onClick={() => setActionsOpenId(actionsOpenId === m.id ? null : m.id)}
+                                      className="text-zinc-100 whitespace-pre-wrap text-sm sm:text-base cursor-pointer md:cursor-default"
+                                    >
+                                      {m.content}
+                                    </p>
+                                    {m.edited && <span className="text-[10px] text-zinc-500 ml-2">editado</span>}
+                                    <div className={`absolute right-2 -top-3 sm:-left-16 sm:top-2 sm:right-auto flex gap-1 ${actionsOpenId === m.id ? "flex" : "hidden"} md:hidden md:group-hover:flex`}>
+                                      <button onClick={() => startEdit(m)} className="bg-[#1A1A22] border border-white/10 rounded-full p-1.5 text-zinc-400 hover:text-white" data-testid={`msg-edit-${m.id}`}><Pencil size={12} /></button>
+                                      <button onClick={() => delMsg(m)} className="bg-[#1A1A22] border border-white/10 rounded-full p-1.5 text-zinc-400 hover:text-red-400" data-testid={`msg-delete-${m.id}`}><Trash2 size={12} /></button>
+                                    </div>
+                                  </>
+                                )}
                               </div>
-                            );
-                          })()}
-                          {editingId === m.id ? (
-                            <div className="flex items-center gap-2">
-                              <Input
-                                value={editText}
-                                onChange={(e) => setEditText(e.target.value)}
-                                className="bg-transparent border-white/10 text-white text-sm"
-                                data-testid="msg-edit-input"
-                              />
-                              <button onClick={() => saveEdit(m)} className="text-emerald-400 p-1" data-testid="msg-edit-save"><Check size={16} /></button>
-                              <button onClick={() => setEditingId(null)} className="text-zinc-400 p-1"><X size={16} /></button>
-                            </div>
-                          ) : (
-                            <>
-                              <p
-                                onClick={() => setActionsOpenId(actionsOpenId === m.id ? null : m.id)}
-                                className="text-zinc-100 whitespace-pre-wrap text-sm sm:text-base cursor-pointer md:cursor-default"
-                              >
-                                {m.content}
-                              </p>
-                              {m.edited && <span className="text-[10px] text-zinc-500 ml-2">editado</span>}
-                              <div className={`absolute right-2 -top-3 sm:-left-16 sm:top-2 sm:right-auto flex gap-1 ${actionsOpenId === m.id ? "flex" : "hidden"} md:hidden md:group-hover:flex`}>
-                                <button onClick={() => startEdit(m)} className="bg-[#1A1A22] border border-white/10 rounded-full p-1.5 text-zinc-400 hover:text-white" data-testid={`msg-edit-${m.id}`}><Pencil size={12} /></button>
-                                <button onClick={() => delMsg(m)} className="bg-[#1A1A22] border border-white/10 rounded-full p-1.5 text-zinc-400 hover:text-red-400" data-testid={`msg-delete-${m.id}`}><Trash2 size={12} /></button>
-                              </div>
-                            </>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  </motion.div>
-                ))}
-              </AnimatePresence>
+                            )}
+                          </div>
+                        </Wrapper>
+                      );
+                    })}
+                  </>
+                );
+              })()}
 
               {sending && (
                 <div className="flex justify-start" data-testid="typing-indicator">

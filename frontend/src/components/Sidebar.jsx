@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
+import { useEmotion } from "@/context/EmotionContext";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -9,6 +10,7 @@ import { toast } from "sonner";
 
 function SidebarBody({ activeId, onSelect, onNew, onClose }) {
   const { user, logout } = useAuth();
+  const { emotionsMap } = useEmotion();
   const [convs, setConvs] = useState([]);
   const [q, setQ] = useState("");
 
@@ -91,7 +93,7 @@ function SidebarBody({ activeId, onSelect, onNew, onClose }) {
           >
             <span
               className="w-1.5 h-1.5 rounded-full shrink-0"
-              style={{ background: c.emotion ? `var(--emo-primary)` : "#666" }}
+              style={{ background: emotionsMap?.[c.emotion]?.primary || "#666" }}
             />
             <span className="flex-1 truncate text-sm">{c.title}</span>
             <Trash2
