@@ -3,20 +3,24 @@ import {
   BookOpen, Coffee, Trophy, Cat, Sun, Wand2,
 } from "lucide-react";
 
-// Tag keyword → category mapping. Each category is detected if memory tags or content contain any synonym.
+// Tag/content keyword → category mapping. ORDER MATTERS — first match wins.
+// We put highly-specific categories first (rutinas with gym/entrenar/horario keywords)
+// so memories like "Va al gym de 6pm a 8pm" don't get mis-classified into "personas".
 const CATEGORIES = [
+  // High-specificity time-based things first
+  { id: "rutina",    label: "Rutinas",          icon: Coffee,          tags: ["rutina", "rutinas", "horario", "horarios", "habito", "hábito", "ritual", "gym", "entrena", "entrenar", "entrenamiento", "trabajar", "trabajo", "dormir", "despertar", "almuerzo", "desayun", "cena", "agenda", "mañana", "noche", "tarde", "diario"] },
+  { id: "mascota",   label: "Mascotas",         icon: Cat,             tags: ["mascota", "perro", "gato", "perrito", "gatito", "cachorro"] },
+  { id: "comida",    label: "Comida y bebida",  icon: UtensilsCrossed, tags: ["comida", "alimento", "bebida", "plato", "sabor", "cocina", "cocinar", "restaurante"] },
   { id: "color",     label: "Colores",          icon: Palette,         tags: ["color", "colores", "tono", "paleta"] },
-  { id: "comida",    label: "Comida y bebida",  icon: UtensilsCrossed, tags: ["comida", "alimento", "bebida", "plato", "sabor", "cocina"] },
-  { id: "lugar",     label: "Lugares",          icon: MapPin,          tags: ["lugar", "lugares", "ciudad", "pais", "país", "casa", "viaje"] },
-  { id: "musica",    label: "Música",           icon: Music,           tags: ["musica", "música", "cancion", "canción", "artista", "banda", "genero", "género"] },
-  { id: "personas",  label: "Personas",         icon: Heart,           tags: ["persona", "familia", "amigo", "pareja", "amor", "hijo", "hermano", "madre", "padre"] },
-  { id: "hobby",     label: "Pasiones & hobbies", icon: Sparkles,      tags: ["hobby", "hobbies", "pasion", "pasión", "actividad", "deporte", "código", "codigo", "programación"] },
-  { id: "recuerdo",  label: "Recuerdos",        icon: Clock,           tags: ["recuerdo", "infancia", "memoria", "pasado"] },
-  { id: "rutina",    label: "Rutinas",          icon: Coffee,          tags: ["rutina", "habito", "hábito", "mañana", "noche", "ritual"] },
-  { id: "lectura",   label: "Lectura & series", icon: BookOpen,        tags: ["libro", "lectura", "serie", "película", "pelicula", "autor", "novela"] },
-  { id: "logros",    label: "Logros & metas",   icon: Trophy,          tags: ["logro", "meta", "proyecto", "trabajo", "objetivo", "sueño"] },
-  { id: "naturaleza", label: "Naturaleza",      icon: Sun,             tags: ["estacion", "estación", "clima", "olor", "naturaleza", "animal"] },
-  { id: "mascota",   label: "Mascotas",         icon: Cat,             tags: ["mascota", "perro", "gato", "animal"] },
+  { id: "lugar",     label: "Lugares",          icon: MapPin,          tags: ["lugar", "lugares", "ciudad", "pais", "país", "viaje", "vacaciones", "barrio"] },
+  { id: "musica",    label: "Música",           icon: Music,           tags: ["musica", "música", "cancion", "canción", "artista", "banda", "genero", "género", "playlist"] },
+  { id: "lectura",   label: "Lectura & series", icon: BookOpen,        tags: ["libro", "lectura", "serie", "película", "pelicula", "autor", "novela", "comic"] },
+  { id: "hobby",     label: "Pasiones & hobbies", icon: Sparkles,      tags: ["hobby", "hobbies", "pasion", "pasión", "deporte", "código", "codigo", "programación", "tren", "trenes", "juego", "juegos", "gaming", "videojuego", "afición", "aficion", "coleccionar", "ingeniería", "ingenieria"] },
+  { id: "naturaleza", label: "Naturaleza",      icon: Sun,             tags: ["estacion", "estación", "clima", "olor", "naturaleza", "planta", "jardín", "jardin"] },
+  { id: "logros",    label: "Logros & metas",   icon: Trophy,          tags: ["logro", "meta", "proyecto", "objetivo", "sueño", "ambición", "ambicion"] },
+  { id: "recuerdo",  label: "Recuerdos",        icon: Clock,           tags: ["recuerdo", "infancia", "memoria", "pasado", "niñez"] },
+  // Personas LAST and stricter — needs explicit relational words, not generic "amor"/"persona"
+  { id: "personas",  label: "Personas",         icon: Heart,           tags: ["familia", "amigo", "amiga", "pareja", "novio", "novia", "esposo", "esposa", "hijo", "hija", "hermano", "hermana", "madre", "padre", "mamá", "papá", "abuelo", "abuela", "tío", "tía", "primo", "prima"] },
 ];
 
 function classify(memory) {
@@ -24,7 +28,12 @@ function classify(memory) {
   const content = (memory.content || "").toLowerCase();
   for (const cat of CATEGORIES) {
     for (const kw of cat.tags) {
-      if (tags.some((t) => t.includes(kw)) || content.includes(kw)) return cat.id;
+      // Match by tag substring OR by word boundary in content
+      if (tags.some((t) => t.includes(kw))) return cat.id;
+      // Use word-boundary-ish check in content to avoid "amor" matching "amormio" or
+      // "tren" matching "entrenar". A leading/trailing alphanumeric breaks the match.
+      const pattern = new RegExp(`(^|[^a-záéíóúñ])${kw}([^a-záéíóúñ]|$)`, "i");
+      if (pattern.test(content)) return cat.id;
     }
   }
   return null;

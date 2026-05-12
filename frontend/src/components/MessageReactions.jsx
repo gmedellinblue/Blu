@@ -95,17 +95,16 @@ export default function MessageReactions({ message, reactions, onReactionsChange
 
   return (
     <div className="flex items-center gap-1.5 mt-1.5 -mx-1">
-      {/* Existing reaction badge (if set) — click to clear */}
+      {/* Existing reaction badge (if set) — click to clear. Icon-only for compactness. */}
       {current && !isUser && (
         <button
           type="button"
           onClick={() => setReaction(current.id)}
           data-testid={`msg-reaction-active-${message.id}`}
-          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-xs hover:bg-white/[0.1] transition"
-          title="Quitar reacción"
+          className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-white/[0.06] border border-white/10 text-sm hover:bg-white/[0.1] transition leading-none"
+          title={`${current.label} — clic para quitar`}
         >
           <span>{current.icon}</span>
-          <span className="text-zinc-300">{current.label}</span>
         </button>
       )}
 
