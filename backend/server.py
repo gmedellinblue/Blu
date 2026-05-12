@@ -71,6 +71,8 @@ class ChatRequest(BaseModel):
     image_base64: Optional[str] = None    # backward-compat single image
     image_mime: Optional[str] = None
     images: Optional[List[dict]] = None   # [{base64, mime}, ...] — preferred multi-image
+    user_local_time: Optional[str] = None # ISO datetime in user's local timezone (e.g. "2026-05-09T22:14:00")
+    user_timezone: Optional[str] = None   # IANA tz like "America/Mexico_City"
 
 class ConversationCreate(BaseModel):
     title: Optional[str] = "Nueva conversación"
@@ -320,8 +322,44 @@ def _curiosity_block(known_topics: list[str], turn_index: int) -> str:
     )
 
 
+def _format_time_context(iso_local: Optional[str], tz: Optional[str]) -> str:
+    """Return a human-friendly context string for the system prompt."""
+    try:
+        if iso_local:
+            dt = datetime.fromisoformat(iso_local.replace("Z", "+00:00"))
+        else:
+            dt = datetime.now(timezone.utc)
+    except Exception:
+        dt = datetime.now(timezone.utc)
+
+    hour = dt.hour
+    if 5 <= hour < 12:
+        part = "mañana"
+        greeting = "buenos días"
+    elif 12 <= hour < 14:
+        part = "mediodía"
+        greeting = "buenas (mediodía)"
+    elif 14 <= hour < 19:
+        part = "tarde"
+        greeting = "buenas tardes"
+    elif 19 <= hour < 23:
+        part = "noche"
+        greeting = "buenas noches"
+    else:
+        part = "madrugada"
+        greeting = "buenas noches (madrugada)"
+
+    days_es = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+    day_name = days_es[dt.weekday()] if 0 <= dt.weekday() < 7 else ""
+    tz_label = f" ({tz})" if tz else ""
+    return (
+        f"HORA LOCAL DEL USUARIO: {dt.strftime('%H:%M')} del {day_name}{tz_label}. "
+        f"Estamos en la {part}. Saludo natural sugerido: '{greeting}'."
+    )
+
+
 # === System prompt builder ===
-def build_system_prompt(user: dict, blue_name: str, emotion: str, memories: List[dict], hostility_streak: int, available_emotions: List[str], emotion_seems_novel: bool, known_topics: List[str], turn_index: int) -> str:
+def build_system_prompt(user: dict, blue_name: str, emotion: str, memories: List[dict], hostility_streak: int, available_emotions: List[str], emotion_seems_novel: bool, known_topics: List[str], turn_index: int, time_context: str) -> str:
     mem_block = ""
     if memories:
         mem_lines = [f"- [{m['type']}] {m['content']}" for m in memories]
@@ -348,6 +386,12 @@ def build_system_prompt(user: dict, blue_name: str, emotion: str, memories: List
 USUARIO: {user.get('name', 'Usuario')}
 ESTADO EMOCIONAL DETECTADO: {emotion}
 EMOCIONES QUE YA RECONOCES: {emotions_list}
+{time_context}
+
+CONCIENCIA DEL TIEMPO: Usa la hora local para humanizar tu respuesta:
+- Si el usuario te saluda (hola, hey, qué tal) usa el saludo apropiado a la hora (buenos días / buenas tardes / buenas noches / "qué haces despierto a estas horas" en madrugada).
+- Si se despide (chao, adiós, hasta luego, me voy a dormir, ya me voy) responde con calidez según el momento: 'descansa', 'que duermas bien', 'que tengas buena tarde', etc.
+- No fuerces el saludo; integralo orgánicamente. Si el mensaje es técnico o emocional intenso, atiéndelo primero y deja el saludo para otro momento.
 
 ADAPTA tu tono al estado:
 - triste: empático, suave, presente. Pregunta con cuidado.
@@ -777,9 +821,10 @@ async def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
     emotion_seems_novel = (emotion == "neutral") and _emotional_signal(payload.message)
     known_topics = await _get_known_topics(user_id)
     turn_index = await db.messages.count_documents({"conversation_id": cid, "user_id": user_id, "role": "user"})
+    time_context = _format_time_context(payload.user_local_time, payload.user_timezone)
     system_prompt = build_system_prompt(
         user, blue_name, emotion, memories, hostility_streak, available, emotion_seems_novel,
-        known_topics, turn_index,
+        known_topics, turn_index, time_context,
     )
 
     # Call LLM

@@ -84,7 +84,16 @@ export default function Chat() {
     setMessages((m) => [...m, optimisticMsg]);
     setSending(true);
     try {
-      const body = { conversation_id: convId, message: txt };
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, "0");
+      const localTime = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+      const body = {
+        conversation_id: convId,
+        message: txt,
+        user_local_time: localTime,
+        user_timezone: tz,
+      };
       if (atts.length) {
         body.images = atts.map((a) => ({ base64: a.base64, mime: a.mime }));
       }
