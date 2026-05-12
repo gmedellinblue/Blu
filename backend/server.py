@@ -466,14 +466,17 @@ async def web_search(query: str, max_results: int = 5) -> dict:
         return {"success": False, "error": "tavily_disabled", "results": [], "answer": ""}
     try:
         loop = asyncio.get_running_loop()
-        raw = await loop.run_in_executor(
-            None,
-            lambda: _tavily.search(
-                query=query,
-                max_results=max_results,
-                search_depth="basic",
-                include_answer=True,
+        raw = await asyncio.wait_for(
+            loop.run_in_executor(
+                None,
+                lambda: _tavily.search(
+                    query=query,
+                    max_results=max_results,
+                    search_depth="basic",
+                    include_answer=True,
+                ),
             ),
+            timeout=12.0,
         )
         results = []
         for r in (raw.get("results") or [])[:max_results]:
@@ -1150,13 +1153,18 @@ async def import_memory(payload: MemoryImportPayload, user: dict = Depends(get_c
 
     # 1) Memorias
     mems = data.get("memories") or []
+
+    # Safety: en modo replace, no permitir borrar todo si el archivo viene vacío
+    if mode == "replace" and not mems and not (data.get("emotion_settings") or {}).get("custom_emotions"):
+        raise HTTPException(400, "Archivo vacío — no se ejecutará reemplazo")
+
     if mode == "replace":
         await db.memories.delete_many({"user_id": user_id})
     existing_contents = set()
     if mode == "merge":
         cursor = db.memories.find({"user_id": user_id}, {"_id": 0, "content": 1})
         async for m in cursor:
-            existing_contents.add((m.get("content") or "").strip().lower())
+            existing_contents.add(_strip_accents((m.get("content") or "").strip().lower()))
 
     to_insert = []
     for m in mems:
@@ -1166,7 +1174,7 @@ async def import_memory(payload: MemoryImportPayload, user: dict = Depends(get_c
         mtype = m.get("type")
         if not content or mtype not in ("semantic", "episodic", "technical"):
             continue
-        if mode == "merge" and content.lower() in existing_contents:
+        if mode == "merge" and _strip_accents(content.lower()) in existing_contents:
             continue
         to_insert.append({
             "id": str(uuid.uuid4()),
