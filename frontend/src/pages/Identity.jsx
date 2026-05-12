@@ -12,10 +12,13 @@ import Orb from "@/components/Orb";
 import { toast } from "sonner";
 
 const SHAPES = [
-  { id: "orb", label: "Orbe", hint: "Esfera de partículas (clásico)" },
+  { id: "orb", label: "Orbe", hint: "Esfera (clásico)" },
   { id: "face", label: "Rostro", hint: "Ojos y sonrisa" },
-  { id: "robot", label: "Robot", hint: "Cabeza geométrica con antena" },
+  { id: "robot", label: "Robot", hint: "Cabeza geométrica" },
   { id: "eye", label: "Ojo", hint: "Iris y pupila" },
+  { id: "heart", label: "Corazón", hint: "Latido suave" },
+  { id: "flame", label: "Llama", hint: "Fuego inquieto" },
+  { id: "crystal", label: "Cristal", hint: "Octaedro reflexivo" },
 ];
 
 export default function Identity() {
@@ -154,10 +157,10 @@ export default function Identity() {
           </div>
           {shapeMode === "auto" && (
             <p className="text-[11px] text-zinc-500 mb-3 leading-relaxed">
-              La forma cambia automáticamente: feliz/romántica → Rostro, triste/filosófica → Ojo, técnica/tensa → Robot, neutral → tu forma elegida abajo.
+              La forma cambia automáticamente: feliz → Rostro · romántica → Corazón · triste → Ojo · filosófica → Cristal · técnica → Robot · tensa → Llama · neutral → tu forma elegida.
             </p>
           )}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
             {SHAPES.map((s) => (
               <button
                 key={s.id}

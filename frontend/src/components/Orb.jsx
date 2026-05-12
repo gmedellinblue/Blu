@@ -136,6 +136,123 @@ function generateBase(shape) {
     return base;
   }
 
+  if (shape === "heart") {
+    // Heart parametric curve (x = 16 sin³t, y = 13 cos t − 5 cos 2t − 2 cos 3t − cos 4t).
+    // Mix outline (~50%) + interior fill (~50%) so it reads solid at small sizes.
+    const SCALE = 1 / 17;
+    let i = 0;
+    const outline = Math.floor(PARTICLE_COUNT * 0.55);
+    for (let k = 0; k < outline; k++, i++) {
+      const a = (k / outline) * Math.PI * 2;
+      const x = 16 * Math.pow(Math.sin(a), 3);
+      const y = 13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a);
+      base[i * 3]     = x * SCALE + (rnd(k) - 0.5) * 0.03;
+      base[i * 3 + 1] = y * SCALE + (rnd(k + 9) - 0.5) * 0.03;
+      base[i * 3 + 2] = (rnd(k + 17) - 0.5) * 0.12;
+    }
+    // Interior fill by rejection sampling
+    while (i < PARTICLE_COUNT) {
+      const u = (rnd(i * 0.97) - 0.5) * 2.2;       // x in [-1.1, 1.1]
+      const v = (rnd(i * 1.31) - 0.4) * 2.0;        // y in [-0.8, 1.2]
+      // Heart implicit eq: (x² + y² − 1)³ − x² y³ ≤ 0
+      const lhs = Math.pow(u * u + v * v - 1, 3) - u * u * v * v * v;
+      if (lhs <= 0) {
+        base[i * 3]     = u;
+        base[i * 3 + 1] = v;
+        base[i * 3 + 2] = (rnd(i + 33) - 0.5) * 0.18;
+        i++;
+      } else {
+        // No advance — try another sample; but cap to avoid infinite loop
+        const fallbackA = rnd(i + 77) * Math.PI * 2;
+        const fallbackR = rnd(i + 88) * 0.5;
+        base[i * 3]     = Math.cos(fallbackA) * fallbackR;
+        base[i * 3 + 1] = Math.sin(fallbackA) * fallbackR + 0.1;
+        base[i * 3 + 2] = (rnd(i + 99) - 0.5) * 0.15;
+        i++;
+      }
+    }
+    return base;
+  }
+
+  if (shape === "flame") {
+    // Flame = teardrop (wider at base, pointed top). Parametric: x = sin(t)·width, y = -cos(t)·height + taper
+    let i = 0;
+    const outline = Math.floor(PARTICLE_COUNT * 0.5);
+    for (let k = 0; k < outline; k++, i++) {
+      const t = (k / outline) * Math.PI * 2;
+      // Width tapers from 1 at bottom to 0 at top via (1 − (y+1)/2)
+      const yRaw = Math.cos(t);            // [-1, 1]
+      const y = -yRaw;                      // flip so top is +y
+      const taper = Math.pow(1 - (y + 1) / 2.2, 1.5); // narrower upward
+      const x = Math.sin(t) * 0.7 * taper;
+      base[i * 3]     = x + (rnd(k) - 0.5) * 0.04;
+      base[i * 3 + 1] = y * 1.1 + (rnd(k + 5) - 0.5) * 0.04;
+      base[i * 3 + 2] = (rnd(k + 19) - 0.5) * 0.18;
+    }
+    // Inner core particles (concentrated mass)
+    while (i < PARTICLE_COUNT) {
+      const k = i;
+      const yR = -0.7 + rnd(k + 41) * 1.8;
+      const taper = Math.pow(1 - (yR + 1) / 2.2, 1.5);
+      const xR = (rnd(k + 73) - 0.5) * 1.4 * taper;
+      base[i * 3]     = xR;
+      base[i * 3 + 1] = yR;
+      base[i * 3 + 2] = (rnd(k + 91) - 0.5) * 0.18;
+      i++;
+    }
+    return base;
+  }
+
+  if (shape === "crystal") {
+    // Crystal = octahedron (diamond) edges + sparse interior.
+    // 6 vertices: (±1,0,0), (0,±1,0), (0,0,±1). 12 edges.
+    const verts = [
+      [ 1, 0, 0], [-1, 0, 0],
+      [ 0, 1, 0], [ 0,-1, 0],
+      [ 0, 0, 1], [ 0, 0,-1],
+    ];
+    // Edges connect each axis-pos vertex to all non-opposite vertices (forming faces)
+    const edges = [
+      [0,2],[0,3],[0,4],[0,5],
+      [1,2],[1,3],[1,4],[1,5],
+      [2,4],[2,5],[3,4],[3,5],
+    ];
+    let i = 0;
+    const edgeQuota = Math.floor(PARTICLE_COUNT * 0.7);
+    for (let k = 0; k < edgeQuota; k++, i++) {
+      const e = edges[k % edges.length];
+      const v0 = verts[e[0]];
+      const v1 = verts[e[1]];
+      const t = ((Math.floor(k / edges.length)) / Math.ceil(edgeQuota / edges.length)) + (rnd(k) - 0.5) * 0.04;
+      const tt = Math.max(0, Math.min(1, t));
+      base[i * 3]     = v0[0] * (1 - tt) + v1[0] * tt;
+      base[i * 3 + 1] = v0[1] * (1 - tt) + v1[1] * tt;
+      base[i * 3 + 2] = v0[2] * (1 - tt) + v1[2] * tt;
+    }
+    // Vertex glow clusters (highlight tips)
+    const tipQuota = Math.floor(PARTICLE_COUNT * 0.15);
+    for (let k = 0; k < tipQuota; k++, i++) {
+      const v = verts[k % verts.length];
+      const r = rnd(k + 5) * 0.08;
+      const a = rnd(k + 11) * Math.PI * 2;
+      base[i * 3]     = v[0] + Math.cos(a) * r * 0.5;
+      base[i * 3 + 1] = v[1] + Math.sin(a) * r * 0.5;
+      base[i * 3 + 2] = v[2] + (rnd(k + 17) - 0.5) * r;
+    }
+    // Sparse interior haze
+    while (i < PARTICLE_COUNT) {
+      const k = i;
+      const a = rnd(k + 22) * Math.PI * 2;
+      const b = (rnd(k + 33) - 0.5) * Math.PI;
+      const r = rnd(k + 44) * 0.4;
+      base[i * 3]     = Math.cos(a) * Math.cos(b) * r;
+      base[i * 3 + 1] = Math.sin(b) * r;
+      base[i * 3 + 2] = Math.sin(a) * Math.cos(b) * r;
+      i++;
+    }
+    return base;
+  }
+
   // Default: orb (Fibonacci sphere)
   const golden = Math.PI * (3 - Math.sqrt(5));
   for (let k = 0; k < PARTICLE_COUNT; k++) {
@@ -169,10 +286,29 @@ export default function Orb({ size = 280, shape = "orb", interactive = true }) {
   useEffect(() => {
     stateRef.current.targetColor.set(palette.primary);
     stateRef.current.targetSecondary.set(palette.secondary);
-    const speedMap = { neutral: 0.5, feliz: 1.1, romantica: 0.6, triste: 0.25, filosofica: 0.4, tecnica: 0.9, tensa: 1.4 };
-    const ampMap = { neutral: 0.06, feliz: 0.10, romantica: 0.07, triste: 0.04, filosofica: 0.09, tecnica: 0.05, tensa: 0.13 };
-    stateRef.current.speed = speedMap[emotion] ?? 0.5;
-    stateRef.current.amp = ampMap[emotion] ?? 0.06;
+    // Per-emotion rhythm profile:
+    //   speed       = global motion factor (rotation + drift)
+    //   amp         = base radial breathing amplitude
+    //   breathHz    = base breathing frequency multiplier
+    //   heartbeat   = adds a sharp double-thump (true) on top of the breath
+    //   vibrate     = adds high-freq low-amp tremor (excited / nervous look)
+    //   heartHz     = heart beat rate (only used when heartbeat=true)
+    const profile = {
+      neutral:    { speed: 0.5,  amp: 0.06, breathHz: 1.0, heartbeat: false, vibrate: false, heartHz: 1.0 },
+      feliz:      { speed: 1.1,  amp: 0.10, breathHz: 1.6, heartbeat: false, vibrate: true,  heartHz: 1.2 },
+      romantica:  { speed: 0.6,  amp: 0.08, breathHz: 1.0, heartbeat: true,  vibrate: false, heartHz: 1.2 }, // latido suave
+      triste:     { speed: 0.25, amp: 0.05, breathHz: 0.35, heartbeat: false, vibrate: false, heartHz: 0.8 }, // respiración lenta y profunda
+      filosofica: { speed: 0.4,  amp: 0.09, breathHz: 0.55, heartbeat: false, vibrate: false, heartHz: 1.0 },
+      tecnica:    { speed: 0.9,  amp: 0.04, breathHz: 1.1, heartbeat: false, vibrate: false, heartHz: 1.0 }, // estable / preciso
+      tensa:      { speed: 1.4,  amp: 0.13, breathHz: 2.4, heartbeat: true,  vibrate: true,  heartHz: 2.4 }, // latido rápido + tremor
+    };
+    const p = profile[emotion] || profile.neutral;
+    stateRef.current.speed = p.speed;
+    stateRef.current.amp = p.amp;
+    stateRef.current.breathHz = p.breathHz;
+    stateRef.current.heartbeat = p.heartbeat;
+    stateRef.current.vibrate = p.vibrate;
+    stateRef.current.heartHz = p.heartHz;
     stateRef.current.emotion = emotion;
   }, [palette.primary, palette.secondary, emotion]);
 
@@ -291,14 +427,13 @@ export default function Orb({ size = 280, shape = "orb", interactive = true }) {
     const animate = () => {
       const t = clock.getElapsedTime();
       const s = stateRef.current;
-      const { targetColor, targetSecondary, speed, amp, rippleStart } = s;
+      const { targetColor, targetSecondary, speed, amp, breathHz, heartbeat, vibrate, heartHz, rippleStart } = s;
 
       // Morph progress (~1.8s to interpolate between shapes)
       if (s.morphProgress < 1) {
         s.morphProgress = Math.min(1, s.morphProgress + 0.011);
       }
       const mp = s.morphProgress;
-      // Smooth easing
       const eased = mp < 0.5 ? 2 * mp * mp : 1 - Math.pow(-2 * mp + 2, 2) / 2;
 
       // Ripple: short-lived shockwave (≈1.5s)
@@ -306,32 +441,51 @@ export default function Orb({ size = 280, shape = "orb", interactive = true }) {
       const ripActive = rt >= 0 && rt < 1.5;
       const ripple = ripActive ? Math.sin(rt * 9) * Math.exp(-rt * 2.4) * 0.25 : 0;
 
+      // Heartbeat: short double-thump every (1 / heartHz) seconds.
+      // beatPhase: 0..1 within each cycle. Add an exponential burst at 0 and at 0.2.
+      let heart = 0;
+      if (heartbeat) {
+        const cycle = 1 / Math.max(0.1, heartHz);
+        const beatPhase = (t % cycle) / cycle;          // 0..1
+        const thump1 = Math.exp(-beatPhase * 22) * 1.0;
+        const thump2 = Math.exp(-Math.abs(beatPhase - 0.18) * 26) * 0.6;
+        heart = (thump1 + thump2) * amp * 0.9;
+      }
+
+      // Vibrate: high-freq tremor (small radial jitter)
+      const tremorAmp = vibrate ? amp * 0.35 : 0;
+
       const fromBase = s.fromBase;
       const toBase = s.toBase;
       for (let i = 0; i < PARTICLE_COUNT; i++) {
         const i3 = i * 3;
-        // morph between fromBase and toBase
         const bx = fromBase[i3]     * (1 - eased) + toBase[i3]     * eased;
         const by = fromBase[i3 + 1] * (1 - eased) + toBase[i3 + 1] * eased;
         const bz = fromBase[i3 + 2] * (1 - eased) + toBase[i3 + 2] * eased;
         const phase = phases[i];
 
-        const pulse = Math.sin(t * speed * 1.8 + phase) * amp;
+        // Base radial breathing — frequency from breathHz, amplitude from amp
+        const pulse = Math.sin(t * breathHz * 1.8 + phase) * amp;
+        // Tangential drift (rotation around local axis)
         const drift = t * speed * 0.15 + phase * 0.05;
         const cosD = Math.cos(drift * 0.5);
         const sinD = Math.sin(drift * 0.5);
         const dx = bx * cosD - bz * sinD;
         const dz = bx * sinD + bz * cosD;
-        const r = 1 + pulse + Math.sin(t * speed * 2.4 + phase * 1.7) * amp * 0.4 + ripple;
+        // Secondary ripple for liveliness
+        const wave = Math.sin(t * breathHz * 2.4 + phase * 1.7) * amp * 0.4;
+        // Per-particle tremor (deterministic via phase so it's smooth)
+        const tremor = tremorAmp ? Math.sin(t * 28 + phase * 9.7) * tremorAmp : 0;
 
-        positions[i3] = dx * r;
+        const r = 1 + pulse + wave + heart + ripple + tremor;
+
+        positions[i3]     = dx * r;
         positions[i3 + 1] = by * r;
         positions[i3 + 2] = dz * r;
       }
       posAttr.needsUpdate = true;
 
       // Slow color transition (~4-5s)
-      // factor 0.008 ⇒ residual 1% in ~4.6s @ 60fps
       material.color.lerp(targetColor, 0.008);
       coreMat.color.lerp(targetColor, 0.008);
       haloMat.color.lerp(targetSecondary, 0.008);
@@ -341,10 +495,12 @@ export default function Orb({ size = 280, shape = "orb", interactive = true }) {
       points.rotation.y = t * 0.08 * speed * rotMul;
       points.rotation.x = Math.sin(t * 0.15 * speed) * 0.15 * rotMul;
 
-      // Halo breathing + ripple boost
-      const haloPulse = 1 + Math.sin(t * speed * 1.1) * 0.05 + (ripActive ? Math.exp(-rt * 2.2) * 0.18 : 0);
+      // Halo breathing + heart + ripple
+      const haloPulse = 1 + Math.sin(t * breathHz * 1.1) * 0.05 + heart * 0.6
+        + (ripActive ? Math.exp(-rt * 2.2) * 0.18 : 0);
       halo.scale.setScalar(haloPulse);
-      coreMat.opacity = 0.16 + Math.sin(t * speed * 1.5) * 0.04 + (ripActive ? Math.exp(-rt * 2.5) * 0.15 : 0);
+      coreMat.opacity = 0.16 + Math.sin(t * breathHz * 1.5) * 0.04 + heart * 0.5
+        + (ripActive ? Math.exp(-rt * 2.5) * 0.15 : 0);
 
       renderer.render(scene, camera);
       rafId = requestAnimationFrame(animate);

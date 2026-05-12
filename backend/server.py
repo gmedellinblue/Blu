@@ -90,7 +90,7 @@ class IdentityUpdate(BaseModel):
 class ProfileUpdate(BaseModel):
     name: Optional[str] = None
     email: Optional[EmailStr] = None
-    avatar_shape: Optional[Literal["orb", "face", "robot", "eye"]] = None
+    avatar_shape: Optional[Literal["orb", "face", "robot", "eye", "heart", "flame", "crystal"]] = None
     shape_mode: Optional[Literal["auto", "manual"]] = None
     current_password: Optional[str] = None
     new_password: Optional[str] = None

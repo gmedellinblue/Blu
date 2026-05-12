@@ -1,13 +1,13 @@
 // Mapping de emociones (default) a formas Three.js.
 // Para emociones custom o cualquier emoción no listada → null (usa la forma manual del usuario).
 export const EMOTION_TO_SHAPE = {
-  neutral: null,         // usa la forma manual del usuario
+  neutral: null,          // usa la forma manual del usuario
   feliz: "face",
-  romantica: "face",
+  romantica: "heart",
   triste: "eye",
-  filosofica: "eye",
+  filosofica: "crystal",
   tecnica: "robot",
-  tensa: "robot",
+  tensa: "flame",
 };
 
 /**
