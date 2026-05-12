@@ -87,6 +87,13 @@ class ConversationCreate(BaseModel):
 class IdentityUpdate(BaseModel):
     blue_name: str
 
+class ProfileUpdate(BaseModel):
+    name: Optional[str] = None
+    email: Optional[EmailStr] = None
+    avatar_shape: Optional[Literal["orb", "face", "robot", "eye"]] = None
+    current_password: Optional[str] = None
+    new_password: Optional[str] = None
+
 class MessageEdit(BaseModel):
     content: str
 
@@ -538,6 +545,7 @@ async def register(payload: UserRegister):
         "role": "user",
         "active": True,
         "blue_name": "Blue",
+        "avatar_shape": "orb",
         "created_at": now_iso(),
     }
     await db.users.insert_one(doc)
@@ -565,6 +573,51 @@ async def update_identity(payload: IdentityUpdate, user: dict = Depends(get_curr
     res = await db.users.update_one({"id": user["id"]}, {"$set": {"blue_name": payload.blue_name}})
     logger.info(f"[update_identity] matched={res.matched_count} modified={res.modified_count}")
     return {"ok": True, "blue_name": payload.blue_name, "matched": res.matched_count, "modified": res.modified_count}
+
+
+@api_router.put("/auth/profile")
+async def update_profile(payload: ProfileUpdate, user: dict = Depends(get_current_user)):
+    """Update name, email, avatar_shape and/or password. Email change requires current_password."""
+    update: dict = {}
+
+    if payload.name is not None:
+        name = payload.name.strip()
+        if not name:
+            raise HTTPException(400, "El nombre no puede estar vacío")
+        update["name"] = name[:60]
+
+    if payload.avatar_shape is not None:
+        update["avatar_shape"] = payload.avatar_shape
+
+    # Email change → require current password and uniqueness
+    if payload.email is not None and payload.email.lower() != user.get("email"):
+        if not payload.current_password:
+            raise HTTPException(400, "Contraseña actual requerida para cambiar el email")
+        full = await db.users.find_one({"id": user["id"]})
+        if not full or not verify_password(payload.current_password, full["password_hash"]):
+            raise HTTPException(401, "Contraseña actual incorrecta")
+        clash = await db.users.find_one({"email": payload.email.lower()})
+        if clash and clash.get("id") != user["id"]:
+            raise HTTPException(400, "Ese email ya está en uso")
+        update["email"] = payload.email.lower()
+
+    # Password change → require current password
+    if payload.new_password:
+        if len(payload.new_password) < 6:
+            raise HTTPException(400, "La contraseña debe tener al menos 6 caracteres")
+        if not payload.current_password:
+            raise HTTPException(400, "Contraseña actual requerida para cambiarla")
+        full = await db.users.find_one({"id": user["id"]})
+        if not full or not verify_password(payload.current_password, full["password_hash"]):
+            raise HTTPException(401, "Contraseña actual incorrecta")
+        update["password_hash"] = hash_password(payload.new_password)
+
+    if not update:
+        raise HTTPException(400, "Nada para actualizar")
+
+    await db.users.update_one({"id": user["id"]}, {"$set": update})
+    fresh = await db.users.find_one({"id": user["id"]}, {"_id": 0, "password_hash": 0})
+    return fresh
 
 # === Routes: Emotion Settings ===
 def _slugify_emotion(label: str) -> str:

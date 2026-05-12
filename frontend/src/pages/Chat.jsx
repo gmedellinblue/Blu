@@ -233,7 +233,7 @@ export default function Chat() {
         <motion.div
           className="absolute inset-0 pointer-events-none"
           animate={{ background: `radial-gradient(60% 50% at 50% 0%, ${palette.glow}, transparent 70%)` }}
-          transition={{ duration: 1.4 }}
+          transition={{ duration: 4.5, ease: "easeInOut" }}
         />
 
         {/* Mobile top bar */}
@@ -254,7 +254,7 @@ export default function Chat() {
 
         {/* Top: Orb + identity */}
         <div className="relative z-10 flex flex-col items-center pt-2 sm:pt-6 pb-2 shrink-0">
-          <Orb size={orbSize} />
+          <Orb size={orbSize} shape={user?.avatar_shape || "orb"} />
           <div className="text-center -mt-2">
             <h2 className="font-['Outfit'] text-2xl sm:text-3xl font-light tracking-tight text-white" data-testid="blue-name-display">
               {blueName}
