@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { EmotionProvider } from "@/context/EmotionContext";
 import { Toaster } from "sonner";
+import OfflineBanner from "@/components/OfflineBanner";
 import Auth from "@/pages/Auth";
 import Chat from "@/pages/Chat";
 import Memory from "@/pages/Memory";
@@ -31,6 +32,7 @@ export default function App() {
       <AuthProvider>
         <EmotionProvider>
           <Toaster theme="dark" position="top-right" />
+          <OfflineBanner />
           <Routes>
             <Route path="/auth" element={<PublicOnly><Auth /></PublicOnly>} />
             <Route path="/" element={<Protected><Chat /></Protected>} />

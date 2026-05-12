@@ -1,0 +1,41 @@
+{
+  "summary": "Backend-only iteration 2 testing of Blue. Covered the 4 new feature areas requested: (1) Tavily web search proactive triggering + search_sources/search_query on assistant_message; (2) System prompt RUTINAS Y HORARIOS section present + routine messages produce memories with rutina/horario tag through chat; (3) /api/memory/export full structure (magic/version/memories/emotion_settings/counts/blue_name) and auth required; (4) /api/memory/import in merge (dedupe by content lowercased), replace (wipes prior), invalid-magic 400, custom_emotions + palettes + keywords correctly imported; (5) Cross-account isolation — gerardo's export imported into a brand-new user only surfaces inside that user and is not visible cross-account beforehand. 12/12 new tests passed against public REACT_APP_BACKEND_URL. Regression suite from iteration 1 (test_blue_api.py) also green: 23/23 passed. Total 35/35.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/memory/import (merge mode + custom_emotions)", "issue": "Dedupe of custom_emotions on merge only checks against existing_ids in memory; if the same import payload is posted twice the second pass correctly skips. However if a user already has a default-slug custom emotion with imported id collision it silently skips with no per-item counter feedback (only aggregate). Cosmetic."},
+      {"endpoint": "POST /api/memory/import", "issue": "Memory dedupe key is content.strip().lower() with NO accent normalization. 'CAFE' and 'café' are treated as different. Consider _strip_accents() to match the same heuristic used elsewhere in the codebase."},
+      {"endpoint": "POST /api/memory/import (replace mode)", "issue": "Replace deletes ALL user memories before insert, but if the .mem file's memories[] is empty the user is silently wiped. Consider requiring at least 1 memory in replace mode OR returning a deleted_count for transparency."},
+      {"endpoint": "POST /api/chat (search trigger)", "issue": "_needs_search uses substring matching on the lowercased+unaccented message. Words like 'ultimo' will match any message containing 'último' (good) but also 'multiusuario' contains no trigger so OK. However trigger 'hoy en el mundo' is multi-word and will only fire on exact phrase — minor. Also 'noticia' inside 'noticias' fires correctly. Acceptable for MVP."},
+      {"endpoint": "GET /api/memory/export", "issue": "exported memories include the 'created_at' field but drop user_id (good). However id is preserved which means a malicious re-import to the same account would NOT cause duplicate id issues because import re-generates uuid4 (verified). Just note the export's memories[].id is informational only."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_blue_v2_features.py",
+    "/app/backend/tests/test_blue_api.py",
+    "/app/test_reports/pytest/pytest_v2_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py has grown to 1351 lines — over the 700-line guideline. Strongly recommend splitting into routers/{auth,chat,memory,admin,analytics}.py + services/{tavily,emotion,memory}.py before adding more features.",
+    "Import endpoint dedupe should normalize accents (use existing _strip_accents) so 'café' and 'cafe' are treated as the same memory.",
+    "Replace mode in /api/memory/import deletes memories BEFORE validating the import body has anything to insert. If the user uploads a .mem with magic OK but memories=[], they get silently wiped. Add a guard.",
+    "Tavily search executes synchronously inside an executor — fine, but there is no timeout on _tavily.search(). A slow Tavily call will hold the chat request for the full 30+s default. Wrap with asyncio.wait_for(..., timeout=10).",
+    "Web search results are embedded into the system prompt as plain text including raw user-controlled query. The query is the user message itself so no extra injection surface, but the [SEARCH:\"...\"] tag from the LLM is regex-extracted and re-fed verbatim — consider truncating query length (currently allowed up to 200 chars in regex) and stripping control characters.",
+    "search_payload is attached to assistant_msg only when results is non-empty. If Tavily returns 0 results, search_sources is omitted and the assistant may still hallucinate 'fuentes' — consider passing through an explicit empty list so the frontend can show 'sin resultados' UX.",
+    "MEM_FORMAT_VERSION is hardcoded to 1 and the import only blocks version > 1, but there is no migration logic if version < current. Document the policy.",
+    "Routines tagging relies entirely on the LLM honoring the [REMEMBER:{tags:[rutina,horario]}] instruction. Verified working empirically in this test run, but there is no server-side fallback heuristic to tag time-bearing user messages — a 'belt-and-suspenders' regex (\\b\\d{1,2}\\s?(am|pm|h|hrs)\\b) could increase reliability.",
+    "Import mode is Literal['merge','replace'] but the API doesn't document this; add it to the OpenAPI description / Field(...) docstring."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_blue_v2_features.py"
+  ],
+  "success_rate": {"backend": "100% (35/35 across both test files)", "frontend": "not tested (per request: backend only)"},
+  "test_credentials": "admin@blue.ai / BlueAdmin2026!  |  gerardo@blue.ai / GerardoTest2026!  |  fresh per-run TEST_import_<hex>@blue.ai / Pass1234!",
+  "seed_data_creation": "Each run creates 1 throwaway test_import_<uuid>@blue.ai user populated with TEST_MERGE / TEST_REPLACE / TEST_ISOLATION prefixed memories and one melancolia_test custom emotion. Gerardo's account gets transient TEST_ memories (cleaned within their test) plus a 7am-training routine memory captured by the LLM that PERSISTS (intentional, exercises real flow). Admin not modified.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Backend v2 features (Tavily search, routines, memory export/import, isolation) fully green. Real Tavily key is configured and returns 5 sources in ~3-6s for 'noticias de hoy' queries. LLM correctly emits [REMEMBER:{tags:[rutina,...]}] for temporal patterns — verified by checking memories tagged rutina/horario after a '7am training' chat. Frontend is the next iteration: validate Memory.jsx Export/Import buttons (download .mem, upload merge/replace), Chat.jsx search_sources rendering under assistant bubbles + localStorage message cache + OfflineBanner.jsx + PWA manifest/service-worker registration. Use the same gerardo creds. Total runtime of v2 tests ~20s; combined ~40s.",
+  "rca of the issue": "N/A — no production bugs found. All four new feature areas behave correctly. Only code-quality / hardening suggestions (file size, accent-normalize dedupe, replace-empty guard, Tavily timeout) — none block release."
+}

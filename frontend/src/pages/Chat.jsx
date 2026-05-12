@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { useEmotion } from "@/context/EmotionContext";
+import { useOnline } from "@/hooks/useOnline";
 import Sidebar from "@/components/Sidebar";
 import Orb from "@/components/Orb";
 import { Input } from "@/components/ui/input";
@@ -35,6 +36,7 @@ export default function Chat() {
   const scrollRef = useRef(null);
   const fileInputRef = useRef(null);
   const orbSize = useViewportOrbSize();
+  const online = useOnline();
 
   const MAX_IMAGES = 4;
 
@@ -49,9 +51,26 @@ export default function Chat() {
 
   const loadMessages = async (cid) => {
     if (!cid) { setMessages([]); return; }
-    const { data } = await api.get(`/conversations/${cid}/messages`);
-    setMessages(data);
-    if (data.length) setEmotion(data[data.length - 1].emotion || "neutral");
+    const cacheKey = `blue_msgs_${cid}`;
+    // Try network first; if offline, fall back to local cache
+    try {
+      const { data } = await api.get(`/conversations/${cid}/messages`);
+      setMessages(data);
+      if (data.length) setEmotion(data[data.length - 1].emotion || "neutral");
+      try { localStorage.setItem(cacheKey, JSON.stringify(data.slice(-100))); } catch { /* quota */ }
+    } catch (err) {
+      const cached = localStorage.getItem(cacheKey);
+      if (cached) {
+        try {
+          const data = JSON.parse(cached);
+          setMessages(data);
+          if (data.length) setEmotion(data[data.length - 1].emotion || "neutral");
+          toast.message("Sin conexión", { description: "Mostrando mensajes guardados localmente." });
+          return;
+        } catch { /* ignore */ }
+      }
+      throw err;
+    }
   };
 
   useEffect(() => { loadMessages(convId); }, [convId]); // eslint-disable-line
@@ -65,6 +84,10 @@ export default function Chat() {
   const send = async (e) => {
     e?.preventDefault();
     if ((!input.trim() && attachments.length === 0) || sending) return;
+    if (!online) {
+      toast.error("Sin conexión", { description: "No puedo enviar mensajes sin internet." });
+      return;
+    }
     const txt = input.trim() || (attachments.length ? "(imagen adjunta)" : "");
     const atts = attachments;
     setInput("");
@@ -272,6 +295,27 @@ export default function Chat() {
                           <p className="text-zinc-100 leading-relaxed whitespace-pre-wrap text-sm sm:text-base" style={{ textShadow: `0 0 18px ${emotionsMap[m.emotion]?.glow || palette.glow}` }}>
                             {m.content}
                           </p>
+                          {Array.isArray(m.search_sources) && m.search_sources.length > 0 && (
+                            <div className="mt-2 pt-2 border-t border-white/5" data-testid={`msg-sources-${m.id}`}>
+                              <p className="text-[10px] uppercase tracking-widest text-zinc-500 mb-1.5">Fuentes web</p>
+                              <div className="flex flex-col gap-1">
+                                {m.search_sources.map((s, i) => (
+                                  <a
+                                    key={i}
+                                    href={s.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-xs text-zinc-300 hover:text-white truncate inline-flex items-center gap-1.5"
+                                    style={{ color: emotionsMap[m.emotion]?.primary || palette.primary }}
+                                    data-testid={`msg-source-${m.id}-${i}`}
+                                  >
+                                    <span className="opacity-60">[{i + 1}]</span>
+                                    <span className="truncate">{s.title || s.url}</span>
+                                  </a>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <div className={`glass rounded-2xl px-4 py-2.5 relative ${m._pending ? "opacity-60" : ""}`}>
@@ -402,14 +446,14 @@ export default function Chat() {
             <Input
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder={attachments.length ? "Describe o pregunta sobre las imágenes..." : `Habla con ${blueName}...`}
+              placeholder={!online ? "Sin conexión..." : (attachments.length ? "Describe o pregunta sobre las imágenes..." : `Habla con ${blueName}...`)}
               data-testid="chat-input"
               className="bg-transparent border-0 text-white focus-visible:ring-0 focus-visible:ring-offset-0 placeholder:text-zinc-500 text-sm sm:text-base"
-              disabled={sending}
+              disabled={sending || !online}
             />
             <Button
               type="submit"
-              disabled={sending || (!input.trim() && attachments.length === 0)}
+              disabled={sending || !online || (!input.trim() && attachments.length === 0)}
               data-testid="chat-send-btn"
               size="icon"
               className="rounded-full shrink-0 h-9 w-9 sm:h-10 sm:w-10"

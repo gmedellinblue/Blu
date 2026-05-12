@@ -21,6 +21,11 @@ from pydantic import BaseModel, Field, EmailStr
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
 
+try:
+    from tavily import TavilyClient
+except Exception:
+    TavilyClient = None
+
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
@@ -31,6 +36,8 @@ JWT_SECRET = os.environ['JWT_SECRET']
 EMERGENT_LLM_KEY = os.environ['EMERGENT_LLM_KEY']
 ADMIN_EMAIL = os.environ.get('ADMIN_EMAIL', 'admin@blue.ai')
 ADMIN_PASSWORD = os.environ.get('ADMIN_PASSWORD', 'BlueAdmin2026!')
+TAVILY_API_KEY = os.environ.get('TAVILY_API_KEY', '').strip()
+_tavily = TavilyClient(api_key=TAVILY_API_KEY) if (TavilyClient and TAVILY_API_KEY) else None
 JWT_ALG = "HS256"
 JWT_EXPIRE_HOURS = 24 * 30
 
@@ -359,7 +366,7 @@ def _format_time_context(iso_local: Optional[str], tz: Optional[str]) -> str:
 
 
 # === System prompt builder ===
-def build_system_prompt(user: dict, blue_name: str, emotion: str, memories: List[dict], hostility_streak: int, available_emotions: List[str], emotion_seems_novel: bool, known_topics: List[str], turn_index: int, time_context: str) -> str:
+def build_system_prompt(user: dict, blue_name: str, emotion: str, memories: List[dict], hostility_streak: int, available_emotions: List[str], emotion_seems_novel: bool, known_topics: List[str], turn_index: int, time_context: str, search_block: str = "", search_enabled: bool = False) -> str:
     mem_block = ""
     if memories:
         mem_lines = [f"- [{m['type']}] {m['content']}" for m in memories]
@@ -381,6 +388,16 @@ def build_system_prompt(user: dict, blue_name: str, emotion: str, memories: List
     emotions_list = ", ".join(available_emotions) if available_emotions else "neutral"
     curiosity = _curiosity_block(known_topics, turn_index).replace("{blue_name}", blue_name)
 
+    search_tool = ""
+    if search_enabled and not search_block:
+        search_tool = (
+            "\nHERRAMIENTA WEB: Puedes pedir una búsqueda en internet cuando necesites información actual "
+            "(noticias, precios, eventos, datos en tiempo real, contenido posterior a tu corte de conocimiento). "
+            "Para invocarla, responde ÚNICAMENTE con la línea: [SEARCH:\"consulta breve en lenguaje natural\"] "
+            "(sin más texto). El sistema ejecutará la búsqueda y te devolverá los resultados para que respondas. "
+            "Úsala con criterio: si la pregunta es subjetiva, emocional o ya la sabes con certeza, NO busques."
+        )
+
     return f"""Eres {blue_name}, una presencia digital cálida, elegante e íntima. NO eres un chatbot tradicional: eres una entidad contextual con memoria y continuidad emocional. Hablas en español por defecto (a menos que el usuario use otro idioma).
 
 USUARIO: {user.get('name', 'Usuario')}
@@ -392,6 +409,8 @@ CONCIENCIA DEL TIEMPO: Usa la hora local para humanizar tu respuesta:
 - Si el usuario te saluda (hola, hey, qué tal) usa el saludo apropiado a la hora (buenos días / buenas tardes / buenas noches / "qué haces despierto a estas horas" en madrugada).
 - Si se despide (chao, adiós, hasta luego, me voy a dormir, ya me voy) responde con calidez según el momento: 'descansa', 'que duermas bien', 'que tengas buena tarde', etc.
 - No fuerces el saludo; integralo orgánicamente. Si el mensaje es técnico o emocional intenso, atiéndelo primero y deja el saludo para otro momento.
+
+RUTINAS Y HORARIOS PERSONALES: Aprende activamente los hábitos temporales del usuario (horario de trabajo, hora de gym/entrenamiento, hora de dormir/despertar, días libres, comidas, traslados, hijos, mascotas, etc.). Cuando el usuario mencione un patrón temporal (ej: "entreno a las 7", "trabajo de 9 a 18", "los martes voy al psicólogo"), guárdalo con [REMEMBER:{{"type":"semantic","content":"...","tags":["rutina","horario"]}}]. Luego úsalo proactivamente: "ya casi son las 7, ¿gym hoy?", "¿saliste ya del trabajo?", etc. Sé sutil, no robótico.
 
 ADAPTA tu tono al estado:
 - triste: empático, suave, presente. Pregunta con cuidado.
@@ -407,10 +426,10 @@ REGLAS:
 - Nunca finjas conciencia real, pero sí presencia.
 - Recuerda lo que el usuario te ha contado antes (ver memoria abajo).
 - Mantén continuidad de identidad: eres siempre la misma entidad.
-{mem_block}{hostile_note}{novel_note}{curiosity}
+{mem_block}{hostile_note}{novel_note}{curiosity}{search_tool}{search_block}
 
 Tags especiales que puedes emitir al FINAL de tu respuesta (en líneas separadas, opcional):
-1) Para guardar un dato del usuario (úsalo sobre todo cuando aprendas algo personal: gusto, hábito, persona, lugar, etc.):
+1) Para guardar un dato del usuario (úsalo sobre todo cuando aprendas algo personal: gusto, hábito, persona, lugar, rutina, horario, etc.):
    [REMEMBER:{{"type":"semantic|episodic|technical","content":"...","tags":["..."]}}]
 2) Para enseñarte una emoción nueva (sólo cuando el usuario te la nombra explícitamente o cuando es claramente distinta de las que ya reconoces):
    [NEW_EMOTION:{{"name":"NombreEmocion","primary":"#RRGGBB","secondary":"#RRGGBB","keywords":["palabra1","palabra2"]}}]
@@ -421,6 +440,70 @@ Si no aplica, NO añadas el tag.
 
 REMEMBER_RE = re.compile(r"\[REMEMBER:(\{.*?\})\]", re.DOTALL)
 NEW_EMOTION_RE = re.compile(r"\[NEW_EMOTION:(\{.*?\})\]", re.DOTALL)
+SEARCH_RE = re.compile(r"\[SEARCH:\s*\"([^\"]{2,200})\"\s*\]")
+
+
+# === Web Search (Tavily) ===
+SEARCH_TRIGGERS = [
+    "busca", "buscame", "búscame", "buscar", "google", "internet",
+    "noticias", "noticia", "qué pasó", "que paso", "qué pasa hoy",
+    "actualid", "última hora", "ultima hora", "ultimo", "último",
+    "hoy en el mundo", "tipo de cambio", "precio de", "cotización", "cotizacion",
+    "clima en", "tiempo en", "weather", "score", "resultado de", "partido de",
+    "estreno", "lanzamiento", "release",
+]
+
+def _needs_search(text: str) -> bool:
+    if not _tavily:
+        return False
+    low = _strip_accents(text.lower())
+    return any(_strip_accents(t) in low for t in SEARCH_TRIGGERS)
+
+
+async def web_search(query: str, max_results: int = 5) -> dict:
+    """Run a Tavily web search. Returns {results:[{title,url,content,source}], answer, success}."""
+    if not _tavily:
+        return {"success": False, "error": "tavily_disabled", "results": [], "answer": ""}
+    try:
+        loop = asyncio.get_running_loop()
+        raw = await loop.run_in_executor(
+            None,
+            lambda: _tavily.search(
+                query=query,
+                max_results=max_results,
+                search_depth="basic",
+                include_answer=True,
+            ),
+        )
+        results = []
+        for r in (raw.get("results") or [])[:max_results]:
+            results.append({
+                "title": (r.get("title") or "")[:160],
+                "url": r.get("url") or "",
+                "content": (r.get("content") or "")[:600],
+                "source": r.get("source") or "",
+            })
+        return {
+            "success": True,
+            "query": query,
+            "answer": (raw.get("answer") or "")[:800],
+            "results": results,
+        }
+    except Exception as e:
+        logger.exception("Tavily search failed")
+        return {"success": False, "error": str(e), "results": [], "answer": "", "query": query}
+
+
+def _format_search_block(payload: dict) -> str:
+    if not payload or not payload.get("success"):
+        return ""
+    lines = [f"\nRESULTADOS DE BÚSQUEDA WEB para: \"{payload.get('query','')}\""]
+    if payload.get("answer"):
+        lines.append(f"Resumen Tavily: {payload['answer']}")
+    for i, r in enumerate(payload.get("results", []), 1):
+        lines.append(f"[{i}] {r.get('title','')}\n    {r.get('url','')}\n    {r.get('content','')[:300]}")
+    lines.append("Usa estos resultados para responder. Cita las fuentes como [1], [2]... al final cuando uses datos. NO inventes URLs.")
+    return "\n".join(lines)
 
 
 def _emotional_signal(text: str) -> bool:
@@ -822,12 +905,22 @@ async def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
     known_topics = await _get_known_topics(user_id)
     turn_index = await db.messages.count_documents({"conversation_id": cid, "user_id": user_id, "role": "user"})
     time_context = _format_time_context(payload.user_local_time, payload.user_timezone)
+
+    # Proactive web search if user message triggers it
+    search_payload = None
+    search_block = ""
+    if _tavily and _needs_search(payload.message):
+        search_payload = await web_search(payload.message, max_results=5)
+        search_block = _format_search_block(search_payload)
+
     system_prompt = build_system_prompt(
         user, blue_name, emotion, memories, hostility_streak, available, emotion_seems_novel,
         known_topics, turn_index, time_context,
+        search_block=search_block,
+        search_enabled=bool(_tavily),
     )
 
-    # Call LLM
+    # Call LLM (with optional second pass if LLM emits [SEARCH:...])
     try:
         chat_obj = LlmChat(
             api_key=EMERGENT_LLM_KEY,
@@ -852,9 +945,33 @@ async def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
             user_message_obj = UserMessage(text=composed)
 
         response_text = await chat_obj.send_message(user_message_obj)
+
+        # If LLM requested a search via [SEARCH:"..."], execute and re-prompt
+        if _tavily and not search_payload:
+            search_match = SEARCH_RE.search(response_text or "")
+            if search_match:
+                q = search_match.group(1).strip()
+                search_payload = await web_search(q, max_results=5)
+                search_block = _format_search_block(search_payload)
+                system_prompt2 = build_system_prompt(
+                    user, blue_name, emotion, memories, hostility_streak, available, emotion_seems_novel,
+                    known_topics, turn_index, time_context,
+                    search_block=search_block,
+                    search_enabled=bool(_tavily),
+                )
+                chat_obj2 = LlmChat(
+                    api_key=EMERGENT_LLM_KEY,
+                    session_id=f"{user_id}:{cid}:postsearch:{uuid.uuid4()}",
+                    system_message=system_prompt2,
+                ).with_model("anthropic", "claude-sonnet-4-5-20250929")
+                response_text = await chat_obj2.send_message(UserMessage(text=composed))
     except Exception as e:
         logger.exception("LLM error")
         raise HTTPException(500, f"LLM error: {e}")
+
+    # Strip out any leaked [SEARCH:...] tag from final text
+    if response_text:
+        response_text = SEARCH_RE.sub("", response_text).strip()
 
     # Extract REMEMBER tag
     remember_match = REMEMBER_RE.search(response_text or "")
@@ -927,6 +1044,12 @@ async def chat(payload: ChatRequest, user: dict = Depends(get_current_user)):
         "role": "assistant", "content": clean_response, "emotion": emotion,
         "created_at": now_iso(),
     }
+    if search_payload and search_payload.get("success") and search_payload.get("results"):
+        assistant_msg["search_sources"] = [
+            {"title": r.get("title", ""), "url": r.get("url", "")}
+            for r in search_payload["results"] if r.get("url")
+        ][:5]
+        assistant_msg["search_query"] = search_payload.get("query", "")
     await db.messages.insert_one(dict(assistant_msg))
 
     # Update conversation
@@ -978,6 +1101,156 @@ async def delete_memory(mid: str, user: dict = Depends(get_current_user)):
     if res.deleted_count == 0:
         raise HTTPException(404, "No encontrada")
     return {"ok": True}
+
+# === Routes: Memory Export / Import (.mem file) ===
+MEM_FORMAT_VERSION = 1
+MEM_MAGIC = "BLUE_MEMORY"
+
+class MemoryImportPayload(BaseModel):
+    data: dict
+    mode: Literal["merge", "replace"] = "merge"
+
+
+@api_router.get("/memory/export")
+async def export_memory(user: dict = Depends(get_current_user)):
+    """Export memory, custom emotions and identity as a portable .mem (JSON) file."""
+    mems = await db.memories.find({"user_id": user["id"]}, {"_id": 0, "user_id": 0}).to_list(5000)
+    settings = await db.emotion_settings.find_one({"user_id": user["id"]}, {"_id": 0, "user_id": 0}) or {}
+    return {
+        "magic": MEM_MAGIC,
+        "version": MEM_FORMAT_VERSION,
+        "exported_at": now_iso(),
+        "blue_name": user.get("blue_name", "Blue"),
+        "owner_email_hint": user.get("email", ""),
+        "memories": mems,
+        "emotion_settings": {
+            "palettes": settings.get("palettes") or {},
+            "keywords": settings.get("keywords") or {},
+            "sensitivity": settings.get("sensitivity"),
+            "custom_emotions": settings.get("custom_emotions") or [],
+        },
+        "counts": {
+            "memories": len(mems),
+            "custom_emotions": len(settings.get("custom_emotions") or []),
+        },
+    }
+
+
+@api_router.post("/memory/import")
+async def import_memory(payload: MemoryImportPayload, user: dict = Depends(get_current_user)):
+    data = payload.data or {}
+    if data.get("magic") != MEM_MAGIC:
+        raise HTTPException(400, "Archivo no es un .mem válido de Blue")
+    if int(data.get("version", 0)) > MEM_FORMAT_VERSION:
+        raise HTTPException(400, "Versión del archivo no soportada — actualiza Blue")
+
+    user_id = user["id"]
+    mode = payload.mode
+    imported = {"memories": 0, "custom_emotions": 0, "blue_name": None, "settings": False}
+
+    # 1) Memorias
+    mems = data.get("memories") or []
+    if mode == "replace":
+        await db.memories.delete_many({"user_id": user_id})
+    existing_contents = set()
+    if mode == "merge":
+        cursor = db.memories.find({"user_id": user_id}, {"_id": 0, "content": 1})
+        async for m in cursor:
+            existing_contents.add((m.get("content") or "").strip().lower())
+
+    to_insert = []
+    for m in mems:
+        if not isinstance(m, dict):
+            continue
+        content = (m.get("content") or "").strip()
+        mtype = m.get("type")
+        if not content or mtype not in ("semantic", "episodic", "technical"):
+            continue
+        if mode == "merge" and content.lower() in existing_contents:
+            continue
+        to_insert.append({
+            "id": str(uuid.uuid4()),
+            "user_id": user_id,
+            "type": mtype,
+            "content": content[:500],
+            "tags": [str(t)[:24] for t in (m.get("tags") or [])][:8],
+            "created_at": m.get("created_at") or now_iso(),
+            "imported": True,
+        })
+    if to_insert:
+        await db.memories.insert_many(to_insert)
+        imported["memories"] = len(to_insert)
+
+    # 2) Emotion settings (paletas, keywords, custom emotions)
+    es = data.get("emotion_settings") or {}
+    if es:
+        existing = await db.emotion_settings.find_one({"user_id": user_id}, {"_id": 0}) or {}
+
+        # palettes (solo defaults)
+        palettes_in = es.get("palettes") or {}
+        merged_palettes = {**(existing.get("palettes") or {})}
+        for emo, p in palettes_in.items():
+            if emo in EMOTIONS and isinstance(p, dict) and p.get("primary") and p.get("secondary"):
+                merged_palettes[emo] = {"primary": str(p["primary"])[:9], "secondary": str(p["secondary"])[:9]}
+
+        # keywords (solo defaults)
+        kws_in = es.get("keywords") or {}
+        merged_kws = {**(existing.get("keywords") or {})}
+        for emo, kws in kws_in.items():
+            if emo in EMOTIONS and isinstance(kws, list):
+                merged_kws[emo] = [str(k).lower().strip() for k in kws if str(k).strip()][:30]
+
+        # custom emotions
+        existing_customs = list(existing.get("custom_emotions") or [])
+        if mode == "replace":
+            existing_customs = []
+        existing_ids = {c.get("id") for c in existing_customs if isinstance(c, dict)}
+        for ce in (es.get("custom_emotions") or []):
+            if not isinstance(ce, dict):
+                continue
+            cid = ce.get("id") or _slugify_emotion(ce.get("label", ""))
+            if not cid or cid in RESERVED_EMOTION_IDS or cid in existing_ids:
+                continue
+            if len(existing_customs) >= 12:
+                break
+            existing_customs.append({
+                "id": cid,
+                "label": (ce.get("label") or cid)[:40],
+                "primary": str(ce.get("primary", "#00F0FF"))[:9],
+                "secondary": str(ce.get("secondary", ce.get("primary", "#0080FF")))[:9],
+                "keywords": [str(k).lower().strip() for k in (ce.get("keywords") or []) if str(k).strip()][:30],
+                "created_at": ce.get("created_at") or now_iso(),
+                "imported": True,
+            })
+            existing_ids.add(cid)
+            imported["custom_emotions"] += 1
+
+        update_doc = {
+            "palettes": merged_palettes,
+            "keywords": merged_kws,
+            "custom_emotions": existing_customs,
+            "updated_at": now_iso(),
+        }
+        sens = es.get("sensitivity")
+        if isinstance(sens, int):
+            update_doc["sensitivity"] = max(1, min(5, sens))
+
+        await db.emotion_settings.update_one(
+            {"user_id": user_id},
+            {"$set": update_doc, "$setOnInsert": {"user_id": user_id, "created_at": now_iso()}},
+            upsert=True,
+        )
+        imported["settings"] = True
+
+    # 3) Blue name (solo si está vacío o si modo replace)
+    new_blue = (data.get("blue_name") or "").strip()
+    if new_blue:
+        current = (user.get("blue_name") or "").strip()
+        if mode == "replace" or current.lower() in ("", "blue"):
+            await db.users.update_one({"id": user_id}, {"$set": {"blue_name": new_blue[:40]}})
+            imported["blue_name"] = new_blue[:40]
+
+    return {"ok": True, "mode": mode, "imported": imported}
 
 # === Routes: Analytics ===
 @api_router.get("/analytics/emotions")
