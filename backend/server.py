@@ -91,6 +91,7 @@ class ProfileUpdate(BaseModel):
     name: Optional[str] = None
     email: Optional[EmailStr] = None
     avatar_shape: Optional[Literal["orb", "face", "robot", "eye"]] = None
+    shape_mode: Optional[Literal["auto", "manual"]] = None
     current_password: Optional[str] = None
     new_password: Optional[str] = None
 
@@ -546,6 +547,7 @@ async def register(payload: UserRegister):
         "active": True,
         "blue_name": "Blue",
         "avatar_shape": "orb",
+        "shape_mode": "auto",
         "created_at": now_iso(),
     }
     await db.users.insert_one(doc)
@@ -588,6 +590,9 @@ async def update_profile(payload: ProfileUpdate, user: dict = Depends(get_curren
 
     if payload.avatar_shape is not None:
         update["avatar_shape"] = payload.avatar_shape
+
+    if payload.shape_mode is not None:
+        update["shape_mode"] = payload.shape_mode
 
     # Email change → require current password and uniqueness
     if payload.email is not None and payload.email.lower() != user.get("email"):

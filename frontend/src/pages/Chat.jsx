@@ -3,6 +3,7 @@ import { api } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { useEmotion } from "@/context/EmotionContext";
 import { useOnline } from "@/hooks/useOnline";
+import { resolveShape } from "@/lib/shapes";
 import Sidebar from "@/components/Sidebar";
 import Orb from "@/components/Orb";
 import { Input } from "@/components/ui/input";
@@ -254,7 +255,7 @@ export default function Chat() {
 
         {/* Top: Orb + identity */}
         <div className="relative z-10 flex flex-col items-center pt-2 sm:pt-6 pb-2 shrink-0">
-          <Orb size={orbSize} shape={user?.avatar_shape || "orb"} />
+          <Orb size={orbSize} shape={resolveShape(emotion, user?.avatar_shape, user?.shape_mode)} />
           <div className="text-center -mt-2">
             <h2 className="font-['Outfit'] text-2xl sm:text-3xl font-light tracking-tight text-white" data-testid="blue-name-display">
               {blueName}

@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "@/context/AuthContext";
+import { useEmotion } from "@/context/EmotionContext";
+import { resolveShape } from "@/lib/shapes";
 import { api } from "@/lib/api";
 import { Link } from "react-router-dom";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { ArrowLeft, User, Mail, Lock, Shapes } from "lucide-react";
+import { ArrowLeft, User, Mail, Lock, Shapes, Wand2 } from "lucide-react";
 import Orb from "@/components/Orb";
 import { toast } from "sonner";
 
@@ -18,12 +20,14 @@ const SHAPES = [
 
 export default function Identity() {
   const { user, updateBlueName, refreshUser, setUser } = useAuth();
+  const { emotion } = useEmotion();
   const [blueName, setBlueName] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [currentPwd, setCurrentPwd] = useState("");
   const [newPwd, setNewPwd] = useState("");
   const [shape, setShape] = useState("orb");
+  const [shapeMode, setShapeMode] = useState("auto");
   const [busy, setBusy] = useState(false);
   const [busyProfile, setBusyProfile] = useState(false);
   const [busyShape, setBusyShape] = useState(false);
@@ -34,7 +38,8 @@ export default function Identity() {
     setName(user.name || "");
     setEmail(user.email || "");
     setShape(user.avatar_shape || "orb");
-  }, [user?.blue_name, user?.name, user?.email, user?.avatar_shape]); // eslint-disable-line
+    setShapeMode(user.shape_mode || "auto");
+  }, [user?.blue_name, user?.name, user?.email, user?.avatar_shape, user?.shape_mode]); // eslint-disable-line
 
   const saveBlueName = async (e) => {
     e?.preventDefault();
@@ -92,6 +97,24 @@ export default function Identity() {
     } finally { setBusyShape(false); }
   };
 
+  const toggleShapeMode = async () => {
+    const next = shapeMode === "auto" ? "manual" : "auto";
+    setShapeMode(next);
+    try {
+      const { data } = await api.put("/auth/profile", { shape_mode: next });
+      setUser(data);
+      toast.success(next === "auto"
+        ? "Forma automática activada — cambiará según la emoción"
+        : "Forma manual — siempre usará la que elijas");
+    } catch (err) {
+      setShapeMode(shapeMode);
+      toast.error("No se pudo cambiar el modo");
+    }
+  };
+
+  // Preview shape: respect shape_mode + current emotion
+  const previewShape = resolveShape(emotion, shape, shapeMode);
+
   return (
     <div className="min-h-[100dvh] bg-[#050507] text-white px-4 sm:px-6 py-6 sm:py-8">
       <div className="max-w-2xl mx-auto">
@@ -103,16 +126,37 @@ export default function Identity() {
         <p className="text-zinc-400 mb-6 text-sm">Personaliza el nombre, la forma visual y tus datos personales. La memoria y el historial se conservan.</p>
 
         <div className="flex justify-center mb-2">
-          <Orb size={typeof window !== "undefined" && window.innerWidth < 640 ? 180 : 240} shape={shape} />
+          <Orb size={typeof window !== "undefined" && window.innerWidth < 640 ? 180 : 240} shape={previewShape} />
         </div>
         <p className="text-center text-[10px] uppercase tracking-widest text-zinc-600 mb-6">Toca el orbe para una onda</p>
 
         {/* Shape picker */}
         <div className="glass rounded-2xl p-5 mb-6" data-testid="identity-shape-picker">
-          <div className="flex items-center gap-2 mb-3">
-            <Shapes size={16} className="emo-text" />
-            <h2 className="font-['Outfit'] text-lg">Forma visual</h2>
+          <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+            <div className="flex items-center gap-2">
+              <Shapes size={16} className="emo-text" />
+              <h2 className="font-['Outfit'] text-lg">Forma visual</h2>
+            </div>
+            <button
+              type="button"
+              onClick={toggleShapeMode}
+              data-testid="shape-mode-toggle"
+              className={`inline-flex items-center gap-1.5 text-[11px] uppercase tracking-widest px-3 py-1.5 rounded-full transition ${
+                shapeMode === "auto"
+                  ? "bg-white/[0.08] text-white border border-white/20"
+                  : "bg-white/[0.02] text-zinc-400 border border-white/10 hover:text-white"
+              }`}
+              style={shapeMode === "auto" ? { boxShadow: `0 0 0 1px var(--emo-primary)` } : undefined}
+            >
+              <Wand2 size={12} />
+              {shapeMode === "auto" ? "Auto por emoción" : "Manual"}
+            </button>
           </div>
+          {shapeMode === "auto" && (
+            <p className="text-[11px] text-zinc-500 mb-3 leading-relaxed">
+              La forma cambia automáticamente: feliz/romántica → Rostro, triste/filosófica → Ojo, técnica/tensa → Robot, neutral → tu forma elegida abajo.
+            </p>
+          )}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {SHAPES.map((s) => (
               <button
