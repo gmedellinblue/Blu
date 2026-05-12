@@ -7,7 +7,11 @@ import { Link } from "react-router-dom";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { ArrowLeft, User, Mail, Lock, Shapes, Wand2 } from "lucide-react";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { ArrowLeft, User, Mail, Lock, Shapes, Wand2, AlertTriangle, Trash2 } from "lucide-react";
 import Orb from "@/components/Orb";
 import { toast } from "sonner";
 
@@ -22,7 +26,7 @@ const SHAPES = [
 ];
 
 export default function Identity() {
-  const { user, updateBlueName, refreshUser, setUser } = useAuth();
+  const { user, updateBlueName, refreshUser, setUser, logout } = useAuth();
   const { emotion } = useEmotion();
   const [blueName, setBlueName] = useState("");
   const [name, setName] = useState("");
@@ -34,6 +38,11 @@ export default function Identity() {
   const [busy, setBusy] = useState(false);
   const [busyProfile, setBusyProfile] = useState(false);
   const [busyShape, setBusyShape] = useState(false);
+  // Danger zone state
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [delPwd, setDelPwd] = useState("");
+  const [delConfirm, setDelConfirm] = useState("");
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (!user) return;
@@ -117,6 +126,28 @@ export default function Identity() {
 
   // Preview shape: respect shape_mode + current emotion
   const previewShape = resolveShape(emotion, shape, shapeMode);
+
+  const deleteAccount = async () => {
+    if (!delPwd || !delConfirm) {
+      toast.error("Completa la contraseña y la confirmación");
+      return;
+    }
+    setDeleting(true);
+    try {
+      await api.delete("/auth/account", {
+        data: { password: delPwd, confirm: delConfirm },
+      });
+      toast.success("Cuenta eliminada. Adiós.", { duration: 4000 });
+      setDeleteOpen(false);
+      setTimeout(() => logout(), 800);
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || "No se pudo eliminar la cuenta");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const canDelete = user?.role !== "admin";
 
   return (
     <div className="min-h-[100dvh] bg-[#050507] text-white px-4 sm:px-6 py-6 sm:py-8">
@@ -254,11 +285,104 @@ export default function Identity() {
           </Button>
         </form>
 
-        <div className="glass rounded-2xl p-5">
+        <div className="glass rounded-2xl p-5 mb-6">
           <p className="text-xs uppercase tracking-widest text-zinc-500 mb-2">Cuenta</p>
           <p className="text-sm text-zinc-300">{user?.email}</p>
           <p className="text-xs text-zinc-500 mt-1">Rol: {user?.role}</p>
         </div>
+
+        {/* Danger zone */}
+        {canDelete && (
+          <div
+            className="rounded-2xl p-5 border border-red-500/30 bg-red-500/[0.04]"
+            data-testid="danger-zone"
+          >
+            <div className="flex items-start gap-3 mb-3">
+              <AlertTriangle size={18} className="text-red-400 mt-0.5 shrink-0" />
+              <div className="flex-1">
+                <h2 className="font-['Outfit'] text-lg text-red-300 leading-tight">Zona peligrosa</h2>
+                <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+                  Al eliminar tu cuenta se borrarán <span className="text-zinc-200">permanentemente</span> tus
+                  conversaciones, mensajes, memorias, emociones personalizadas y ajustes. <strong>Esto no se puede deshacer.</strong>
+                </p>
+                <p className="text-[11px] text-zinc-500 mt-2">
+                  Antes de continuar, considera <Link to="/memory" className="underline hover:text-white">exportar tu memoria a un archivo .mem</Link>.
+                </p>
+              </div>
+            </div>
+
+            <AlertDialog open={deleteOpen} onOpenChange={(open) => {
+              setDeleteOpen(open);
+              if (!open) { setDelPwd(""); setDelConfirm(""); }
+            }}>
+              <AlertDialogTrigger asChild>
+                <Button
+                  data-testid="delete-account-trigger"
+                  variant="destructive"
+                  className="rounded-full gap-2 h-9 text-sm bg-red-500/90 hover:bg-red-500"
+                >
+                  <Trash2 size={14} /> Eliminar mi cuenta
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent className="bg-[#0A0A10] border-red-500/30 text-white max-w-md">
+                <AlertDialogHeader>
+                  <AlertDialogTitle className="text-red-300 flex items-center gap-2">
+                    <AlertTriangle size={16} /> Confirma la eliminación
+                  </AlertDialogTitle>
+                  <AlertDialogDescription className="text-zinc-400 text-sm leading-relaxed">
+                    Esta acción es <strong>irreversible</strong>. Tu cuenta, conversaciones, memorias y emociones se borrarán para siempre.
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+
+                <div className="space-y-3 my-2">
+                  <div>
+                    <Label htmlFor="del-pwd" className="text-zinc-300 text-xs">Tu contraseña</Label>
+                    <Input
+                      id="del-pwd"
+                      type="password"
+                      value={delPwd}
+                      onChange={(e) => setDelPwd(e.target.value)}
+                      placeholder="••••••••"
+                      autoComplete="current-password"
+                      className="bg-white/5 border-white/10 text-white mt-1"
+                      data-testid="delete-account-password"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="del-confirm" className="text-zinc-300 text-xs">
+                      Escribe <code className="text-red-300">ELIMINAR</code> o tu email para confirmar
+                    </Label>
+                    <Input
+                      id="del-confirm"
+                      value={delConfirm}
+                      onChange={(e) => setDelConfirm(e.target.value)}
+                      placeholder="ELIMINAR"
+                      className="bg-white/5 border-white/10 text-white mt-1"
+                      data-testid="delete-account-confirm"
+                    />
+                  </div>
+                </div>
+
+                <AlertDialogFooter className="gap-2">
+                  <AlertDialogCancel
+                    className="bg-white/5 border-white/10 text-white hover:bg-white/10"
+                    data-testid="delete-account-cancel"
+                  >
+                    Cancelar
+                  </AlertDialogCancel>
+                  <AlertDialogAction
+                    onClick={(e) => { e.preventDefault(); deleteAccount(); }}
+                    disabled={deleting || !delPwd || !delConfirm}
+                    data-testid="delete-account-confirm-btn"
+                    className="bg-red-500 hover:bg-red-600 text-white"
+                  >
+                    {deleting ? "Eliminando..." : "Eliminar para siempre"}
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          </div>
+        )}
       </div>
     </div>
   );

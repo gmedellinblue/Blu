@@ -95,6 +95,10 @@ class ProfileUpdate(BaseModel):
     current_password: Optional[str] = None
     new_password: Optional[str] = None
 
+class AccountDelete(BaseModel):
+    password: str
+    confirm: str  # must equal "ELIMINAR" o el email del usuario para confirmar
+
 class MessageEdit(BaseModel):
     content: str
 
@@ -623,6 +627,35 @@ async def update_profile(payload: ProfileUpdate, user: dict = Depends(get_curren
     await db.users.update_one({"id": user["id"]}, {"$set": update})
     fresh = await db.users.find_one({"id": user["id"]}, {"_id": 0, "password_hash": 0})
     return fresh
+
+
+@api_router.delete("/auth/account")
+async def delete_account(payload: AccountDelete, user: dict = Depends(get_current_user)):
+    """Permanently delete the current user's account and all associated data."""
+    if user.get("role") == "admin":
+        raise HTTPException(403, "Las cuentas de administrador no se pueden auto-eliminar")
+
+    confirm = (payload.confirm or "").strip().upper()
+    email_upper = (user.get("email") or "").upper()
+    if confirm not in ("ELIMINAR", email_upper):
+        raise HTTPException(400, "Confirmación inválida — escribe ELIMINAR o tu email")
+
+    full = await db.users.find_one({"id": user["id"]})
+    if not full or not verify_password(payload.password, full["password_hash"]):
+        raise HTTPException(401, "Contraseña incorrecta")
+
+    user_id = user["id"]
+    # Cascade delete: conversations, messages, memories, emotion_settings, emotion_log
+    deleted = {
+        "conversations": (await db.conversations.delete_many({"user_id": user_id})).deleted_count,
+        "messages": (await db.messages.delete_many({"user_id": user_id})).deleted_count,
+        "memories": (await db.memories.delete_many({"user_id": user_id})).deleted_count,
+        "emotion_settings": (await db.emotion_settings.delete_many({"user_id": user_id})).deleted_count,
+        "emotion_log": (await db.emotion_log.delete_many({"user_id": user_id})).deleted_count,
+    }
+    await db.users.delete_one({"id": user_id})
+    logger.info(f"[delete_account] user={user_id} email={user.get('email')} deleted={deleted}")
+    return {"ok": True, "deleted": deleted}
 
 # === Routes: Emotion Settings ===
 def _slugify_emotion(label: str) -> str:
